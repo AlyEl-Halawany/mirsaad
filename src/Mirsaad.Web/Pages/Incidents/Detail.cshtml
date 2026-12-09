@@ -37,7 +37,7 @@
 
 <div class="page-head">
     <div>
-        <p class="label">@incident.Reference · opened @Display.Stamp(incident.OpenedAt) · @incident.DetectionCount hits</p>
+        <p class="label">@incident.Reference · opened @Display.Stamp(incident.OpenedAt) · @incident.DetectionCount @(incident.DetectionCount == 1 ? "hit" : "hits")</p>
         <h1 class="page-title">@incident.Title</h1>
         <p class="page-lede">@incident.Summary</p>
     </div>
