@@ -1,0 +1,80 @@
+@page
+@inject MirsaadDbContext Db
+@inject Mirsaad.Domain.Common.IClock Clock
+@{
+    ViewData["Title"] = "Tokens";
+    var now = Clock.UtcNow;
+
+    var campaigns = await Db.Campaigns.ToDictionaryAsync(c => c.Id, c => c);
+    var assets = await Db.Assets.ToDictionaryAsync(a => a.Id, a => a);
+
+    var tokens = await Db.Tokens
+        .OrderByDescending(t => t.HitCount)
+        .ThenBy(t => t.Label)
+        .ToListAsync();
+
+    var armed = tokens.Count(t => t.Status == TokenStatus.Armed);
+    var quarantined = tokens.Count(t => t.Status == TokenStatus.Quarantined);
+    var retired = tokens.Count(t => t.Status == TokenStatus.Retired);
+    var detonated = tokens.Count(t => t.HitCount > 0);
+}
+
+<div class="page-head">
+    <div>
+        <h1 class="page-title">Token inventory</h1>
+        <p class="page-lede">
+            What is planted, where it lives, and whether it has been touched. @tokens.Count tokens across
+            @campaigns.Count campaigns and @assets.Count assets: @armed armed, @quarantined quarantined,
+            @retired retired, @detonated detonated.
+        </p>
+    </div>
+    <div class="page-actions">
+        <a class="btn" href="/tokens/new">Plant a token</a>
+    </div>
+</div>
+
+<section class="panel">
+    <div class="panel-head">
+        <h2 class="panel-title">Planted tokens</h2>
+        <span class="label">most hit first</span>
+    </div>
+    <table class="list">
+        <thead>
+        <tr>
+            <th>Token</th>
+            <th>Kind</th>
+            <th>Campaign</th>
+            <th>Asset</th>
+            <th>Severity if touched</th>
+            <th class="num">Hits</th>
+            <th>Last hit</th>
+            <th>Armed</th>
+            <th>Status</th>
+        </tr>
+        </thead>
+        <tbody>
+        @foreach (var token in tokens)
+        {
+            var campaign = campaigns[token.CampaignId];
+            var asset = assets[token.AssetId];
+            <tr>
+                <td>
+                    <div><a href="/tokens/@token.Id">@token.Label</a></div>
+                    <div class="mono muted" style="font-size:11px">@token.Tag</div>
+                </td>
+                <td>@token.Kind.Label()</td>
+                <td>@campaign.Name</td>
+                <td>
+                    <div>@asset.Name</div>
+                    <div class="muted" style="font-size:11.5px">@asset.Kind.Label()</div>
+                </td>
+                <td><span class="@Display.SeverityClass(token.SeverityIfTouched)">@token.SeverityIfTouched.Label()</span></td>
+                <td class="num">@token.HitCount</td>
+                <td class="muted num">@Display.Age(token.LastHitAt, now)</td>
+                <td class="muted num">@Display.Age(token.ArmedAt, now)</td>
+                <td><span class="@Display.TokenStatusClass(token.Status)">@token.Status.Label()</span></td>
+            </tr>
+        }
+        </tbody>
+    </table>
+</section>

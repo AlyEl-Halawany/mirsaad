@@ -1,0 +1,99 @@
+@page
+@inject MirsaadDbContext Db
+@inject Mirsaad.Domain.Common.IClock Clock
+@{
+    ViewData["Title"] = "Incidents";
+    var now = Clock.UtcNow;
+
+    var filter = Request.Query["status"].ToString();
+    var query = Db.Incidents.AsQueryable();
+    if (Enum.TryParse<IncidentStatus>(filter, true, out var parsed))
+    {
+        query = query.Where(i => i.Status == parsed);
+    }
+
+    var incidents = await query
+        .OrderBy(i => i.Status == IncidentStatus.Closed || i.Status == IncidentStatus.FalsePositive)
+        .ThenByDescending(i => i.OpenedAt)
+        .Take(60)
+        .ToListAsync();
+
+    var counts = await Db.Incidents
+        .GroupBy(i => i.Status)
+        .Select(g => new { Status = g.Key, Count = g.Count() })
+        .ToListAsync();
+
+    var awaiting = await Db.PlaybookRuns
+        .Where(r => r.Status == PlaybookRunStatus.AwaitingApproval)
+        .Select(r => r.IncidentId)
+        .ToListAsync();
+
+    int CountOf(IncidentStatus status) => counts.FirstOrDefault(c => c.Status == status)?.Count ?? 0;
+}
+
+<div class="page-head">
+    <div>
+        <h1 class="page-title">Incidents</h1>
+        <p class="page-lede">
+            Each row is a correlated set of hits with the rule that linked it, the playbook that answered it, and the
+            evidence it carries. @CountOf(IncidentStatus.Open) open, @CountOf(IncidentStatus.Triaged) triaged,
+            @CountOf(IncidentStatus.Contained) contained, @CountOf(IncidentStatus.Closed) closed,
+            @CountOf(IncidentStatus.FalsePositive) false positives.
+        </p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-ghost @(string.IsNullOrEmpty(filter) ? "" : "")" href="/incidents">All</a>
+        <a class="btn btn-ghost" href="/incidents?status=Open">Open</a>
+        <a class="btn btn-ghost" href="/incidents?status=Triaged">Triaged</a>
+        <a class="btn btn-ghost" href="/incidents?status=Contained">Contained</a>
+    </div>
+</div>
+
+<section class="panel">
+    <div class="panel-head">
+        <h2 class="panel-title">Case list</h2>
+        <span class="label">newest first</span>
+    </div>
+    <table class="list">
+        <thead>
+        <tr>
+            <th>Severity</th>
+            <th>Reference</th>
+            <th>Title</th>
+            <th class="num">Risk</th>
+            <th class="num">Hits</th>
+            <th>Opened</th>
+            <th>Contained</th>
+            <th>Owner</th>
+            <th>Status</th>
+            <th>Response</th>
+        </tr>
+        </thead>
+        <tbody>
+        @foreach (var incident in incidents)
+        {
+            <tr>
+                <td><span class="@Display.SeverityClass(incident.Severity)">@incident.Severity.Label()</span></td>
+                <td class="mono"><a href="/incidents/@incident.Id">@incident.Reference</a></td>
+                <td>@incident.Title</td>
+                <td class="num">@incident.RiskScore.ToString("0.0")</td>
+                <td class="num">@incident.DetectionCount</td>
+                <td class="muted num">@Display.Age(incident.OpenedAt, now)</td>
+                <td class="muted num">@Display.Age(incident.ContainedAt, now)</td>
+                <td class="muted">@(incident.AssigneeName ?? "unassigned")</td>
+                <td><span class="@Display.StatusClass(incident.Status)">@incident.Status.Label()</span></td>
+                <td>
+                    @if (awaiting.Contains(incident.Id))
+                    {
+                        <span class="sev sev-high">needs approval</span>
+                    }
+                    else
+                    {
+                        <span class="muted">—</span>
+                    }
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+</section>

@@ -1,0 +1,45 @@
+@{
+    var page = ViewContext.RouteData.Values["page"]?.ToString() ?? "/Index";
+    string Active(string prefix) =>
+        page.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? "nav-link active" : "nav-link";
+}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@ViewData["Title"] · Mirsaad</title>
+    <link rel="stylesheet" href="~/css/mirsaad.css" asp-append-version="true" />
+</head>
+<body>
+<header class="masthead">
+    <a class="brand" href="/">
+        <span class="brand-mark">M</span>
+        <span class="brand-name">Mirsaad</span>
+        <span class="brand-sub">deception console</span>
+    </a>
+    <nav class="nav">
+        <a class="@Active("/Index")" href="/">Signals</a>
+        <a class="@Active("/Tokens")" href="/tokens">Tokens</a>
+        <a class="@Active("/Incidents")" href="/incidents">Incidents</a>
+        <a class="@Active("/Playbooks")" href="/playbooks">Playbooks</a>
+        <a class="@Active("/Coverage")" href="/coverage">Coverage</a>
+        <a class="@Active("/Decoys")" href="/decoys">Decoys</a>
+        <a class="@Active("/Rules")" href="/rules">Rules</a>
+    </nav>
+    <div class="operator">
+        <span class="live"><span class="live-dot" id="live-dot"></span><span id="live-label">connecting</span></span>
+        <span class="operator-name">@User.Identity?.Name</span>
+        <form method="post" action="/logout">
+            <button type="submit" class="link-button">Sign out</button>
+        </form>
+    </div>
+</header>
+<main class="page">
+    @RenderBody()
+</main>
+<script src="~/js/signalr.min.js"></script>
+<script src="~/js/mirsaad.js"></script>
+@await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

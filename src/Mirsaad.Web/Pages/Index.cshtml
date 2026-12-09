@@ -1,0 +1,205 @@
+@page
+@inject MirsaadDbContext Db
+@inject Mirsaad.Domain.Common.IClock Clock
+@{
+    ViewData["Title"] = "Signals";
+    var now = Clock.UtcNow;
+
+    var openIncidents = await Db.Incidents
+        .Where(i => i.Status == IncidentStatus.Open || i.Status == IncidentStatus.Triaged || i.Status == IncidentStatus.Contained)
+        .OrderByDescending(i => i.OpenedAt)
+        .Take(6)
+        .ToListAsync();
+
+    var openCount = await Db.Incidents.CountAsync(i => i.Status == IncidentStatus.Open || i.Status == IncidentStatus.Triaged);
+    var awaitingApprovals = await Db.PlaybookRuns.CountAsync(r => r.Status == PlaybookRunStatus.AwaitingApproval);
+    var armed = await Db.Tokens.CountAsync(t => t.Status == TokenStatus.Armed);
+    var planted = await Db.Tokens.CountAsync();
+    var detonated = await Db.Tokens.CountAsync(t => t.HitCount > 0);
+
+    var references = await Db.Incidents.ToDictionaryAsync(i => i.Id, i => i.Reference);
+
+    var hits = await Db.Hits
+        .OrderByDescending(h => h.OccurredAt)
+        .Take(14)
+        .Join(Db.Tokens, h => h.TokenId, t => t.Id, (h, t) => new { Hit = h, Token = t })
+        .ToListAsync();
+
+    var stream = hits.Take(6).ToList();
+    var detonable = await Db.Tokens
+        .Where(t => t.Status == TokenStatus.Armed)
+        .OrderBy(t => t.Label)
+        .Take(14)
+        .ToListAsync();
+}
+
+<div class="page-head">
+    <div>
+        <h1 class="page-title">Signals</h1>
+        <p class="page-lede">
+            @planted tokens planted across the estate, @armed armed and listening. @detonated have been touched at least
+            once. @openCount incidents are open and @awaitingApprovals response runs are waiting on a responder.
+        </p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-ghost" href="/tokens">Token inventory</a>
+        <a class="btn" href="/incidents">Open incidents</a>
+    </div>
+</div>
+
+<div class="columns">
+    <div class="stack">
+        <section class="panel" data-live-region="incidents">
+            <div class="panel-head">
+                <h2 class="panel-title">Incidents in play</h2>
+                <a class="label" href="/incidents">All incidents</a>
+            </div>
+            @if (openIncidents.Count == 0)
+            {
+                <p class="empty">Nothing open. Every planted token is still sitting quietly.</p>
+            }
+            else
+            {
+                <table class="list">
+                    <thead>
+                    <tr>
+                        <th>Severity</th>
+                        <th>Reference</th>
+                        <th>What happened</th>
+                        <th class="num">Hits</th>
+                        <th>Opened</th>
+                        <th>Status</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    @foreach (var incident in openIncidents)
+                    {
+                        <tr>
+                            <td><span class="@Display.SeverityClass(incident.Severity)">@incident.Severity.Label()</span></td>
+                            <td class="mono"><a href="/incidents/@incident.Id">@incident.Reference</a></td>
+                            <td>
+                                <div>@incident.Title</div>
+                                <div class="muted" style="font-size:11.5px">@Display.Short(incident.Summary ?? "", 96)</div>
+                            </td>
+                            <td class="num">@incident.DetectionCount</td>
+                            <td class="muted num">@Display.Age(incident.OpenedAt, now)</td>
+                            <td><span class="@Display.StatusClass(incident.Status)">@incident.Status.Label()</span></td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            }
+        </section>
+
+        <section class="panel" data-live-region="feed">
+            <div class="panel-head">
+                <h2 class="panel-title">Detection feed</h2>
+                <span class="label">most recent hits first</span>
+            </div>
+            @if (hits.Count == 0)
+            {
+                <p class="empty">No hits recorded yet. Detonate a test token to watch the pipeline run.</p>
+            }
+            else
+            {
+                <table class="list">
+                    <thead>
+                    <tr>
+                        <th>When</th>
+                        <th>Token</th>
+                        <th>Classified</th>
+                        <th>Source</th>
+                        <th>Via</th>
+                        <th>Incident</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    @foreach (var row in hits)
+                    {
+                        var hit = row.Hit;
+                        var token = row.Token;
+                        <tr>
+                            <td class="num muted">@Display.Stamp(hit.OccurredAt)</td>
+                            <td>
+                                <div><a href="/tokens/@token.Id">@token.Label</a></div>
+                                <div class="mono muted" style="font-size:11px">@token.Kind.Label() · @token.Tag</div>
+                            </td>
+                            <td>
+                                <div>@hit.Classification.Label()</div>
+                                <div class="muted num" style="font-size:11px">confidence @Display.Percent(hit.Confidence)</div>
+                            </td>
+                            <td class="mono">@hit.SourceIp</td>
+                            <td class="muted">@hit.SourceKind.Label()</td>
+                            <td class="mono">
+                                @if (hit.IncidentId is { } incidentId && references.TryGetValue(incidentId, out var reference))
+                                {
+                                    <a href="/incidents/@incidentId">@reference</a>
+                                }
+                                else
+                                {
+                                    <span class="muted">—</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            }
+        </section>
+    </div>
+
+    <div class="stack">
+        <section class="panel">
+            <div class="panel-head">
+                <h2 class="panel-title">Test detonation</h2>
+                <span class="label">no estate required</span>
+            </div>
+            <div class="panel-body stack-tight">
+                <p class="note">
+                    Fires a synthetic hit through the real pipeline: recognition, classification, correlation, incident,
+                    playbook. The console updates itself over the socket.
+                </p>
+                <label class="label" for="detonate-token">Armed token</label>
+                <select id="detonate-token">
+                    @foreach (var token in detonable)
+                    {
+                        <option value="@token.Id">@token.Label — @token.Kind.Label()</option>
+                    }
+                </select>
+                <button class="btn btn-danger" data-action="detonate" data-token-id="@detonable.FirstOrDefault()?.Id" id="detonate-button">
+                    Detonate
+                </button>
+                <p class="muted" style="font-size:11.5px">Recorded as a simulation hit, so the payload says so.</p>
+            </div>
+        </section>
+
+        <section class="panel">
+            <div class="panel-head">
+                <h2 class="panel-title">Live stream</h2>
+                <span class="label">over the socket</span>
+            </div>
+            <ul class="feed" id="live-stream">
+                @foreach (var row in stream)
+                {
+                    <li>
+                        <div class="feed-title">@row.Token.Kind.Label() @row.Token.Tag used from @row.Hit.SourceIp</div>
+                        <div class="feed-meta">@Display.Stamp(row.Hit.OccurredAt) · @row.Hit.Classification.Label() · @row.Token.Label</div>
+                    </li>
+                }
+            </ul>
+        </section>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        // The select decides which token the button fires.
+        const select = document.getElementById('detonate-token');
+        const button = document.getElementById('detonate-button');
+        if (select && button) {
+            const sync = () => { button.dataset.tokenId = select.value; };
+            select.addEventListener('change', sync);
+            sync();
+        }
+    </script>
+}

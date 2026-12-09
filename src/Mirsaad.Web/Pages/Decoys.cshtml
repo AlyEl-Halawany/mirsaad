@@ -1,0 +1,136 @@
+@page
+@inject MirsaadDbContext Db
+@inject Mirsaad.Domain.Common.IClock Clock
+@{
+    ViewData["Title"] = "Decoys";
+    var now = Clock.UtcNow;
+
+    var decoyTokens = await Db.Tokens
+        .Where(t => t.Kind == TokenKind.DecoyServiceEndpoint)
+        .OrderBy(t => t.Label)
+        .ToListAsync();
+
+    var documents = await Db.Tokens
+        .Where(t => t.Kind == TokenKind.CanaryDocument)
+        .OrderBy(t => t.Label)
+        .ToListAsync();
+
+    var sources = await Db.Sources.OrderBy(s => s.Name).ToListAsync();
+    var assets = await Db.Assets.ToDictionaryAsync(a => a.Id, a => a.Name);
+}
+
+<div class="page-head">
+    <div>
+        <h1 class="page-title">Decoys</h1>
+        <p class="page-lede">
+            The fake surfaces the platform serves itself, the documents that report when they are opened, and the
+            signed sources that report everything else.
+        </p>
+    </div>
+</div>
+
+<div class="stack">
+    <section class="panel">
+        <div class="panel-head">
+            <h2 class="panel-title">Decoy services</h2>
+            <span class="label">live, public on purpose</span>
+        </div>
+        <table class="list">
+            <thead>
+            <tr>
+                <th>Decoy</th>
+                <th>Service user</th>
+                <th>Asset</th>
+                <th>Login page</th>
+                <th>API surface</th>
+                <th class="num">Hits</th>
+            </tr>
+            </thead>
+            <tbody>
+            @foreach (var token in decoyTokens)
+            {
+                <tr>
+                    <td><a href="/tokens/@token.Id">@token.Label</a></td>
+                    <td class="mono">@token.PublicIdentifier</td>
+                    <td class="muted">@(assets.TryGetValue(token.AssetId, out var asset) ? asset : "—")</td>
+                    <td class="mono" style="font-size:11.5px"><a href="/d/@token.Tag.ToLowerInvariant()" target="_blank">/d/@token.Tag.ToLowerInvariant()</a></td>
+                    <td class="mono" style="font-size:11.5px">/d/@token.Tag.ToLowerInvariant()/api/…</td>
+                    <td class="num">@token.HitCount</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </section>
+
+    <section class="panel">
+        <div class="panel-head">
+            <h2 class="panel-title">Canary documents</h2>
+            <span class="label">the tracking image is the detector</span>
+        </div>
+        <table class="list">
+            <thead>
+            <tr>
+                <th>Document</th>
+                <th>Document id</th>
+                <th>Beacon</th>
+                <th>Asset</th>
+                <th class="num">Hits</th>
+                <th>Last hit</th>
+            </tr>
+            </thead>
+            <tbody>
+            @foreach (var token in documents)
+            {
+                <tr>
+                    <td><a href="/tokens/@token.Id">@token.Label</a></td>
+                    <td class="mono">@token.PublicIdentifier</td>
+                    <td class="mono" style="font-size:11.5px">@(token.BeaconPath ?? "—")</td>
+                    <td class="muted">@(assets.TryGetValue(token.AssetId, out var asset) ? asset : "—")</td>
+                    <td class="num">@token.HitCount</td>
+                    <td class="muted num">@Display.Age(token.LastHitAt, now)</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </section>
+
+    <section class="panel">
+        <div class="panel-head">
+            <h2 class="panel-title">Ingestion sources</h2>
+            <span class="label">HMAC-SHA256 over timestamp and body</span>
+        </div>
+        <table class="list">
+            <thead>
+            <tr>
+                <th>Source</th>
+                <th>Endpoint</th>
+                <th>Normaliser</th>
+                <th>Signing secret</th>
+                <th class="num">Accepted</th>
+                <th class="num">Rejected</th>
+                <th>Last seen</th>
+            </tr>
+            </thead>
+            <tbody>
+            @foreach (var source in sources)
+            {
+                <tr>
+                    <td>@source.Name</td>
+                    <td class="mono" style="font-size:11.5px">POST /api/ingest/@source.Slug</td>
+                    <td class="mono" style="font-size:11.5px">@source.NormalizerKey</td>
+                    <td class="mono">@source.MaskedSecret</td>
+                    <td class="num">@source.AcceptedCount</td>
+                    <td class="num">@source.RejectedCount</td>
+                    <td class="muted num">@Display.Age(source.LastSeenAt, now)</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+        <div class="panel-body">
+            <p class="note">
+                A signature older than five minutes is refused, and an event id is accepted once, so a captured request
+                cannot be replayed. Rejected requests are counted here rather than silently dropped.
+            </p>
+        </div>
+    </section>
+</div>

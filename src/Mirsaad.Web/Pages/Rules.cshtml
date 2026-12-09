@@ -1,0 +1,116 @@
+@page
+@using Mirsaad.Domain.Detection.Classification
+@inject MirsaadDbContext Db
+@{
+    ViewData["Title"] = "Rules";
+
+    var incidents = await Db.Incidents.ToListAsync();
+    var attribution = incidents
+        .SelectMany(i => i.Findings.Select(f => f.Rule))
+        .GroupBy(rule => rule)
+        .ToDictionary(g => g.Key, g => g.Count());
+
+    var hits = await Db.Hits
+        .GroupBy(h => h.Classification)
+        .Select(g => new { Classification = g.Key, Count = g.Count() })
+        .ToListAsync();
+
+    int HitCount(HitClassification classification) => hits.FirstOrDefault(h => h.Classification == classification)?.Count ?? 0;
+}
+
+<div class="page-head">
+    <div>
+        <h1 class="page-title">Rules</h1>
+        <p class="page-lede">
+            Detection is two separate decisions, and both are written down. Classification decides what a single hit
+            looks like. Correlation decides whether it belongs to an incident that already exists, and why.
+        </p>
+    </div>
+</div>
+
+<div class="stack">
+    <section class="panel">
+        <div class="panel-head">
+            <h2 class="panel-title">Classification rules</h2>
+            <span class="label">what one hit looks like</span>
+        </div>
+        <table class="list">
+            <thead>
+            <tr>
+                <th>Rule</th>
+                <th>Verdict</th>
+                <th>Confidence</th>
+                <th>Why</th>
+                <th class="num">Hits</th>
+            </tr>
+            </thead>
+            <tbody>
+            @foreach (var info in ClassificationRuleCatalogue.All)
+            {
+                var verdict = VerdictFor(info.Rule.Name);
+                <tr>
+                    <td class="mono">@info.Rule.Name</td>
+                    <td>@verdict.Label()</td>
+                    <td class="num">@info.Confidence</td>
+                    <td class="muted">@info.Description</td>
+                    <td class="num">@HitCount(verdict)</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+        <div class="panel-body">
+            <p class="note">
+                The classifier keeps the most confident verdict and the reasons from every rule that applied, so a hit
+                that looked like a scan and like misuse says so.
+            </p>
+        </div>
+    </section>
+
+    <section class="panel">
+        <div class="panel-head">
+            <h2 class="panel-title">Correlation rules</h2>
+            <span class="label">why a hit joins a case</span>
+        </div>
+        <table class="list">
+            <thead>
+            <tr>
+                <th>Rule</th>
+                <th>Window</th>
+                <th>Effect</th>
+                <th>Why</th>
+                <th class="num">Incidents</th>
+            </tr>
+            </thead>
+            <tbody>
+            @foreach (var info in CorrelationRuleCatalogue.All)
+            {
+                <tr>
+                    <td class="mono">@info.Rule.Name</td>
+                    <td class="muted">@info.Window</td>
+                    <td>@info.Escalation</td>
+                    <td class="muted">@info.Description</td>
+                    <td class="num">@(attribution.TryGetValue(info.Rule.Name, out var count) ? count : 0)</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+        <div class="panel-body">
+            <p class="note">
+                Every finding a rule contributes is stored on the incident with its weight and its reason, so the case
+                file can answer "why is this one incident and not four" without re-running the engine.
+            </p>
+        </div>
+    </section>
+</div>
+
+@functions {
+    private static HitClassification VerdictFor(string rule) => rule switch
+    {
+        "scanner-user-agent" => HitClassification.AutomatedScan,
+        "internal-source" => HitClassification.InsiderRisk,
+        "interactive-login" => HitClassification.CredentialMisuse,
+        "service-credential-use" => HitClassification.CredentialMisuse,
+        "document-beacon" => HitClassification.DocumentAccess,
+        _ => HitClassification.Unknown
+    };
+}

@@ -1,0 +1,101 @@
+@page
+@inject MirsaadDbContext Db
+@{
+    ViewData["Title"] = "Plant a token";
+    var campaigns = await Db.Campaigns.Where(c => c.Status == CampaignStatus.Active).OrderBy(c => c.Name).ToListAsync();
+    var assets = await Db.Assets.OrderBy(a => a.Name).ToListAsync();
+}
+
+<div class="page-head">
+    <div>
+        <p class="label">New placement</p>
+        <h1 class="page-title">Plant a token</h1>
+        <p class="page-lede">
+            The secret is shown once, at the end of this step. Only its tag and fingerprint are stored, so it can be
+            recognised later without keeping a copy of it.
+        </p>
+    </div>
+</div>
+
+<div class="columns">
+    <section class="panel">
+        <div class="panel-head"><h2 class="panel-title">Placement details</h2></div>
+        <div class="panel-body">
+            <form data-create-token class="stack-tight">
+                <label class="label" for="label">Label</label>
+                <input id="label" name="label" type="text" required placeholder="FY26 vendor payments spreadsheet" />
+
+                <label class="label" for="kind">Kind</label>
+                <select id="kind" name="kind">
+                    @foreach (var kind in Enum.GetValues<TokenKind>())
+                    {
+                        <option value="@kind">@kind.Label()</option>
+                    }
+                </select>
+
+                <label class="label" for="severity">Severity if touched</label>
+                <select id="severity" name="severity">
+                    @foreach (var severity in Enum.GetValues<IncidentSeverity>())
+                    {
+                        <option value="@severity" selected="@(severity == IncidentSeverity.High)">@severity.Label()</option>
+                    }
+                </select>
+
+                <label class="label" for="campaignId">Campaign</label>
+                <select id="campaignId" name="campaignId">
+                    @foreach (var campaign in campaigns)
+                    {
+                        <option value="@campaign.Id">@campaign.Name</option>
+                    }
+                </select>
+
+                <label class="label" for="assetId">Asset</label>
+                <select id="assetId" name="assetId">
+                    @foreach (var asset in assets)
+                    {
+                        <option value="@asset.Id">@asset.Name — @asset.Kind.Label()</option>
+                    }
+                </select>
+
+                <label class="label" for="placement">Where it lives</label>
+                <input id="placement" name="placement" type="text" placeholder="\\fs-fin-01\settlements$\2026\" />
+
+                <button class="btn" type="submit" style="margin-top:18px">Plant and arm</button>
+            </form>
+        </div>
+    </section>
+
+    <div class="stack">
+        <section class="panel" id="planted-token" hidden>
+            <div class="panel-head">
+                <h2 class="panel-title">Planted</h2>
+                <span class="label">shown once</span>
+            </div>
+            <div class="panel-body stack-tight">
+                <div class="label">Credential</div>
+                <pre class="evidence" id="planted-secret"></pre>
+                <div class="label">Rendered as</div>
+                <div class="mono" id="planted-identifier"></div>
+                <div class="label">Tag</div>
+                <div class="mono" id="planted-tag"></div>
+                <div class="label">Fingerprint</div>
+                <div class="hash" id="planted-fingerprint"></div>
+                <p class="note" style="margin-top:12px">
+                    Copy it now. Nothing in this platform can show it again, because it was never written down.
+                </p>
+            </div>
+        </section>
+
+        <section class="panel">
+            <div class="panel-head"><h2 class="panel-title">What each kind is for</h2></div>
+            <div class="panel-body stack-tight">
+                <p class="note"><strong>AWS access key.</strong> Detonates when CloudTrail reports the key id in an authentication.</p>
+                <p class="note"><strong>Database credential.</strong> Detonates when the user name appears in a database audit event.</p>
+                <p class="note"><strong>SSH private key.</strong> Matched on the SHA-256 fingerprint of its public key, so it can be found in an authorized_keys file.</p>
+                <p class="note"><strong>Bearer token.</strong> Detonates when it is presented to an API surface.</p>
+                <p class="note"><strong>Canary document.</strong> Carries a tracking image; detonates when the document is opened and rendered.</p>
+                <p class="note"><strong>Decoy service credential.</strong> Comes with a working fake login page the platform serves itself.</p>
+            </div>
+        </section>
+    </div>
+</div>

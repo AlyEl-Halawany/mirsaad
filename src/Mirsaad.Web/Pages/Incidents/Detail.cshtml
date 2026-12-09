@@ -1,0 +1,277 @@
+@page "{id:guid}"
+@inject MirsaadDbContext Db
+@inject Mirsaad.Domain.Common.IClock Clock
+@inject OperatorSession Session
+@{
+    var incident = await Db.Incidents.FirstOrDefaultAsync(i => i.Id == (Guid)RouteData.Values["id"]!);
+    if (incident is null)
+    {
+        Response.StatusCode = 404;
+        return;
+    }
+
+    ViewData["Title"] = incident.Reference;
+    var now = Clock.UtcNow;
+
+    var token = await Db.Tokens.FirstAsync(t => t.Id == incident.PrimaryTokenId);
+    var asset = await Db.Assets.FirstAsync(a => a.Id == token.AssetId);
+    var timeline = await Db.IncidentTimeline
+        .Where(t => t.IncidentId == incident.Id)
+        .OrderBy(t => t.At)
+        .ToListAsync();
+    var hits = await Db.Hits
+        .Where(h => h.IncidentId == incident.Id)
+        .OrderByDescending(h => h.OccurredAt)
+        .ToListAsync();
+    var evidence = await Db.EvidenceItems
+        .Where(e => e.IncidentId == incident.Id)
+        .OrderBy(e => e.Position)
+        .ToListAsync();
+    var run = await Db.PlaybookRuns
+        .Include(r => r.Steps)
+        .FirstOrDefaultAsync(r => r.IncidentId == incident.Id);
+    var playbook = run is null ? null : await Db.Playbooks.FirstOrDefaultAsync(p => p.Id == run.PlaybookId);
+    var transitions = IncidentTransitions.All.Where(t => t.From == incident.Status).ToList();
+}
+
+<div class="page-head">
+    <div>
+        <p class="label">@incident.Reference · opened @Display.Stamp(incident.OpenedAt) · @incident.DetectionCount hits</p>
+        <h1 class="page-title">@incident.Title</h1>
+        <p class="page-lede">@incident.Summary</p>
+    </div>
+    <div class="page-actions">
+        <span class="@Display.SeverityClass(incident.Severity)">@incident.Severity.Label()</span>
+        <span class="@Display.StatusClass(incident.Status)">@incident.Status.Label()</span>
+        <span class="label">risk @incident.RiskScore.ToString("0.0")</span>
+    </div>
+</div>
+
+<div class="columns-wide">
+    <div class="stack">
+        <section class="panel" data-live-region="timeline">
+            <div class="panel-head">
+                <h2 class="panel-title">What happened</h2>
+                <span class="label">@timeline.Count entries</span>
+            </div>
+            <div class="panel-body">
+                <ul class="timeline">
+                    @foreach (var entry in timeline)
+                    {
+                        <li class="kind-@entry.Kind">
+                            <div class="when">@Display.Stamp(entry.At) @(entry.Actor is null ? "" : $"· {entry.Actor}")</div>
+                            <div class="what">@entry.Message</div>
+                        </li>
+                    }
+                </ul>
+            </div>
+        </section>
+
+        @if (run is not null)
+        {
+            <section class="panel" data-live-region="playbook">
+                <div class="panel-head">
+                    <h2 class="panel-title">@(playbook?.Name ?? "Playbook")</h2>
+                    <span class="label">run @run.Status.Label()</span>
+                </div>
+                <div class="panel-body">
+                    <ul class="steps">
+                        @foreach (var step in run.Steps.OrderBy(s => s.Position))
+                        {
+                            <li>
+                                <span class="index">@step.Position</span>
+                                <div>
+                                    <div class="step-title">@step.Title</div>
+                                    <div class="step-note">
+                                        @if (step.Output is not null)
+                                        {
+                                            @step.Output
+                                        }
+                                        else if (step.Error is not null)
+                                        {
+                                            @step.Error
+                                        }
+                                        else if (step.DecisionNote is not null)
+                                        {
+                                            @step.DecisionNote
+                                        }
+                                        else if (step.RequiresApproval)
+                                        {
+                                            <text>needs a responder before it runs</text>
+                                        }
+                                        else
+                                        {
+                                            <text>runs automatically</text>
+                                        }
+                                    </div>
+                                    @if (step.DecidedBy is not null)
+                                    {
+                                        <div class="step-note">decided by @step.DecidedBy at @Display.Stamp(step.DecidedAt)</div>
+                                    }
+                                </div>
+                                <span class="label step-@step.Status.ToString().ToLowerInvariant()">@step.Status.Label()</span>
+                            </li>
+                        }
+                    </ul>
+
+                    @if (run.AwaitingStep is { } waiting)
+                    {
+                        <div class="panel-body" style="border-top:1px solid var(--rule); padding-left:0; padding-right:0">
+                            <p class="note note-oxide">
+                                <strong>@waiting.Title</strong> is held for approval. Approving runs it and continues the
+                                playbook; rejecting aborts the run and skips everything after it.
+                            </p>
+                            <div class="row" style="margin-top:12px">
+                                <button class="btn btn-danger" data-action="approve" data-run-id="@run.Id">Approve step</button>
+                                <input id="reject-reason" type="text" placeholder="reason for rejecting" style="flex:1; min-width:200px" />
+                                <button class="btn btn-ghost" data-action="reject" data-run-id="@run.Id">Reject</button>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </section>
+        }
+
+        <section class="panel">
+            <div class="panel-head">
+                <h2 class="panel-title">Hits in this case</h2>
+                <span class="label">@hits.Count</span>
+            </div>
+            <table class="list">
+                <thead>
+                <tr>
+                    <th>When</th>
+                    <th>Classified</th>
+                    <th>Source</th>
+                    <th>Via</th>
+                    <th>Request</th>
+                </tr>
+                </thead>
+                <tbody>
+                @foreach (var hit in hits)
+                {
+                    <tr>
+                        <td class="num muted">@Display.Stamp(hit.OccurredAt)</td>
+                        <td>@hit.Classification.Label() <span class="muted num">@Display.Percent(hit.Confidence)</span></td>
+                        <td class="mono">@hit.SourceIp</td>
+                        <td class="muted">@hit.SourceKind.Label()</td>
+                        <td class="mono" style="font-size:11px">@hit.Method @Display.Short(hit.Path, 30)</td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </section>
+    </div>
+
+    <div class="stack">
+        <section class="panel" data-live-region="case">
+            <div class="panel-head">
+                <h2 class="panel-title">Case actions</h2>
+                <span class="label">@Session.Role.Label()</span>
+            </div>
+            <div class="panel-body stack-tight">
+                @if (transitions.Count == 0)
+                {
+                    <p class="note">This incident is @incident.Status.Label(). Nothing moves out of a closed record.</p>
+                }
+                else
+                {
+                    <label class="label" for="transition-select">Move the incident</label>
+                    <select id="transition-select">
+                        @foreach (var transition in transitions)
+                        {
+                            foreach (var reason in transition.Reasons)
+                            {
+                                <option value="@transition.To|@reason">@transition.To.Label() — @reason.Label()</option>
+                            }
+                        }
+                    </select>
+                    <button class="btn" data-action="transition" data-incident-id="@incident.Id">Apply</button>
+                }
+
+                <div class="row" style="margin-top:14px">
+                    <a class="btn btn-ghost" href="/api/incidents/@incident.Id/bundle">Export case bundle</a>
+                    @if (incident.SealedAt is null)
+                    {
+                        <button class="btn btn-ghost" data-action="seal" data-incident-id="@incident.Id">Seal evidence</button>
+                    }
+                </div>
+            </div>
+        </section>
+
+        <section class="panel">
+            <div class="panel-head">
+                <h2 class="panel-title">Why this is one incident</h2>
+                <span class="label">@incident.Findings.Count findings</span>
+            </div>
+            <div class="panel-body stack-tight">
+                @if (incident.Findings.Count == 0)
+                {
+                    <p class="note">No correlation rule fired: this is a single hit on a single token.</p>
+                }
+                else
+                {
+                    @foreach (var finding in incident.Findings)
+                    {
+                        <div class="note">
+                            <span class="mono" style="font-size:11px">@finding.Rule</span>
+                            <div>@finding.Reason</div>
+                            <div class="muted" style="font-size:11px">
+                                weight @finding.Weight.ToString("0.00")@(finding.EscalateTo is null ? "" : $" · raises to {finding.EscalateTo.Value.Label()}")
+                            </div>
+                        </div>
+                    }
+                }
+            </div>
+        </section>
+
+        <section class="panel">
+            <div class="panel-head">
+                <h2 class="panel-title">Evidence</h2>
+                @if (incident.SealedAt is not null)
+                {
+                    <span class="label">sealed @Display.Stamp(incident.SealedAt)</span>
+                }
+                else
+                {
+                    <span class="label">not sealed</span>
+                }
+            </div>
+            <div class="panel-body stack-tight">
+                <dl class="kv">
+                    <dt>Items</dt><dd>@evidence.Count</dd>
+                    <dt>Manifest root</dt>
+                    <dd class="hash">@(incident.ManifestRoot ?? "not computed")</dd>
+                    <dt>Signature</dt>
+                    <dd class="hash">@(incident.ManifestSignature ?? "not signed")</dd>
+                </dl>
+                @foreach (var item in evidence.Take(3))
+                {
+                    <div class="note">
+                        <div class="label">@item.Kind · position @item.Position</div>
+                        <div>@item.Description</div>
+                        <div class="hash">@item.ContentHash</div>
+                    </div>
+                }
+                @if (evidence.Count > 3)
+                {
+                    <p class="muted" style="font-size:11.5px">@(evidence.Count - 3) more items in the bundle.</p>
+                }
+            </div>
+        </section>
+
+        <section class="panel">
+            <div class="panel-head"><h2 class="panel-title">Token</h2></div>
+            <div class="panel-body">
+                <dl class="kv">
+                    <dt>Label</dt><dd><a href="/tokens/@token.Id">@token.Label</a></dd>
+                    <dt>Kind</dt><dd>@token.Kind.Label()</dd>
+                    <dt>Tag</dt><dd class="mono">@token.Tag</dd>
+                    <dt>Asset</dt><dd>@asset.Name</dd>
+                    <dt>Owner team</dt><dd>@asset.OwnerTeam</dd>
+                    <dt>Status</dt><dd>@token.Status.Label()</dd>
+                </dl>
+            </div>
+        </section>
+    </div>
+</div>

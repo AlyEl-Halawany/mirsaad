@@ -1,0 +1,42 @@
+@page
+@{
+    Layout = null;
+    ViewData["Title"] = "Sign in";
+    var error = Request.Query["error"].ToString();
+}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign in · Mirsaad</title>
+    <link rel="stylesheet" href="~/css/mirsaad.css" asp-append-version="true" />
+</head>
+<body>
+<div class="auth">
+    <div class="auth-card">
+        <div class="brand">
+            <span class="brand-mark">M</span>
+            <span class="brand-name">Mirsaad</span>
+        </div>
+        <h1>Deception console</h1>
+        <p class="sub">Sign in to see what has been touched.</p>
+        <form method="post" action="/login">
+            <label for="email">Email</label>
+            <input id="email" name="email" type="email" autocomplete="username" value="analyst@mirsaad.test" required />
+            <label for="password">Password</label>
+            <input id="password" name="password" type="password" autocomplete="current-password" value="mirsaad1234" required />
+            <button class="btn" type="submit">Sign in</button>
+        </form>
+        @if (!string.IsNullOrEmpty(error))
+        {
+            <p class="auth-error">@error</p>
+        }
+        <p class="auth-hint">
+            Seeded operators: analyst@@mirsaad.test, responder@@mirsaad.test, aly@@mirsaad.test. The password is
+            <span class="mono">mirsaad1234</span>.
+        </p>
+    </div>
+</div>
+</body>
+</html>

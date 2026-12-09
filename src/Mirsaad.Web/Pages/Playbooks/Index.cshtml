@@ -1,0 +1,101 @@
+@page
+@inject MirsaadDbContext Db
+@inject Mirsaad.Domain.Common.IClock Clock
+@{
+    ViewData["Title"] = "Playbooks";
+    var now = Clock.UtcNow;
+    var playbooks = await Db.Playbooks.Include(p => p.Steps).OrderBy(p => p.Name).ToListAsync();
+    var references = await Db.Incidents.ToDictionaryAsync(i => i.Id, i => i.Reference);
+    var runs = await Db.PlaybookRuns
+        .Include(r => r.Steps)
+        .OrderByDescending(r => r.StartedAt)
+        .Take(12)
+        .ToListAsync();
+    var names = playbooks.ToDictionary(p => p.Id, p => p.Name);
+}
+
+<div class="page-head">
+    <div>
+        <h1 class="page-title">Playbooks</h1>
+        <p class="page-lede">
+            The response each incident shape gets. Steps that only touch this platform run themselves; steps that
+            change something outside it wait for a responder, and a rejection aborts the run rather than skipping
+            quietly ahead.
+        </p>
+    </div>
+</div>
+
+<div class="stack">
+    @foreach (var playbook in playbooks)
+    {
+        <section class="panel">
+            <div class="panel-head">
+                <h2 class="panel-title">@playbook.Name</h2>
+                <span class="row">
+                    <span class="@Display.SeverityClass(playbook.TriggerSeverity)">@playbook.TriggerSeverity.Label() and above</span>
+                    <span class="label">v@playbook.Version</span>
+                </span>
+            </div>
+            <div class="panel-body">
+                <p class="note" style="margin-bottom:14px">@playbook.Description</p>
+                <ul class="steps">
+                    @foreach (var step in playbook.Steps.OrderBy(s => s.Position))
+                    {
+                        <li>
+                            <span class="index">@step.Position</span>
+                            <div>
+                                <div class="step-title">@step.Title</div>
+                                <div class="step-note">@(step.Description ?? step.Action)</div>
+                            </div>
+                            <span class="label @(step.RequiresApproval ? "step-awaitingapproval" : "step-succeeded")">
+                                @(step.RequiresApproval ? $"approval: {step.ApproverRole?.Label()}" : "automatic")
+                            </span>
+                        </li>
+                    }
+                </ul>
+                @if (playbook.AppliesTo.Count > 0)
+                {
+                    <div class="row" style="margin-top:12px">
+                        <span class="label">covers</span>
+                        @foreach (var kind in playbook.AppliesTo)
+                        {
+                            <span class="tag">@kind.Label()</span>
+                        }
+                    </div>
+                }
+            </div>
+        </section>
+    }
+
+    <section class="panel">
+        <div class="panel-head">
+            <h2 class="panel-title">Recent runs</h2>
+            <span class="label">newest first</span>
+        </div>
+        <table class="list">
+            <thead>
+            <tr>
+                <th>Incident</th>
+                <th>Playbook</th>
+                <th>Started</th>
+                <th>Status</th>
+                <th>Steps done</th>
+                <th>Waiting on</th>
+            </tr>
+            </thead>
+            <tbody>
+            @foreach (var run in runs)
+            {
+                <tr>
+                    <td class="mono"><a href="/incidents/@run.IncidentId">@(references.TryGetValue(run.IncidentId, out var reference) ? reference : "—")</a></td>
+                    <td>@(names.TryGetValue(run.PlaybookId, out var name) ? name : "—")</td>
+                    <td class="muted num">@Display.Age(run.StartedAt, now)</td>
+                    <td>@run.Status.Label()</td>
+                    <td class="num">@run.Steps.Count(s => s.Status == PlaybookStepStatus.Succeeded) / @run.Steps.Count</td>
+                    <td class="muted">@(run.AwaitingStep?.Title ?? "—")</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </section>
+</div>

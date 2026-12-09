@@ -1,0 +1,215 @@
+@page
+@inject MirsaadDbContext Db
+@inject Mirsaad.Domain.Common.IClock Clock
+@{
+    ViewData["Title"] = "Coverage";
+    var now = Clock.UtcNow;
+
+    var tokens = await Db.Tokens.ToListAsync();
+    var incidents = await Db.Incidents.ToListAsync();
+    var assets = await Db.Assets.ToDictionaryAsync(a => a.Id, a => a);
+    var campaigns = await Db.Campaigns.ToDictionaryAsync(c => c.Id, c => c);
+
+    var tokenSnapshots = tokens.Select(t => new TokenSnapshot(t.Id, t.Kind, t.AssetId, t.Status, t.ArmedAt, t.LastHitAt, t.HitCount));
+    var incidentSnapshots = incidents.Select(i => new IncidentSnapshot(i.Id, i.Severity, i.Status, i.OpenedAt, i.AcknowledgedAt, i.ContainedAt, i.DetectionCount));
+
+    var attribution = incidents
+        .SelectMany(i => i.Findings.Select(f => f.Rule))
+        .GroupBy(rule => rule)
+        .ToDictionary(g => g.Key, g => g.Count());
+
+    var report = MetricsCalculator.Build(tokenSnapshots, incidentSnapshots, attribution, now);
+
+    var byAsset = tokens
+        .GroupBy(t => t.AssetId)
+        .Select(g => new
+        {
+            Asset = assets[g.Key],
+            Total = g.Count(),
+            Armed = g.Count(t => t.Status == TokenStatus.Armed),
+            Detonated = g.Count(t => t.HitCount > 0)
+        })
+        .OrderByDescending(row => row.Asset.Criticality)
+        .ThenBy(row => row.Asset.Name)
+        .ToList();
+
+    var byCampaign = tokens
+        .GroupBy(t => t.CampaignId)
+        .Select(g => new
+        {
+            Campaign = campaigns[g.Key],
+            Total = g.Count(),
+            Detonated = g.Count(t => t.HitCount > 0),
+            Cold = g.Count(t => t.Status == TokenStatus.Armed && t.HitCount == 0)
+        })
+        .OrderByDescending(row => row.Total)
+        .ToList();
+
+    var cold = tokens
+        .Where(t => t.Status == TokenStatus.Armed && t.HitCount == 0 && t.ArmedAt is not null)
+        .OrderByDescending(t => t.ArmedAt)
+        .Take(8)
+        .ToList();
+
+    var ruleTotal = Math.Max(1, attribution.Values.Sum());
+}
+
+<div class="page-head">
+    <div>
+        <h1 class="page-title">Coverage</h1>
+        <p class="page-lede">
+            What the deception programme is actually worth: how much of it has fired, how long it took to notice,
+            how much of it is noise, and how much of it is decoration nobody has touched.
+        </p>
+    </div>
+</div>
+
+<div class="metrics">
+    <div class="metric">
+        <div class="label">Armed tokens</div>
+        <div class="metric-value">@report.ArmedTokens</div>
+        <div class="metric-note">of @tokens.Count planted</div>
+    </div>
+    <div class="metric">
+        <div class="label">Detonation rate</div>
+        <div class="metric-value">@Display.Percent(report.DetonationRate)</div>
+        <div class="metric-note">@report.DetonatedTokens tokens have fired</div>
+        <div class="bar"><span style="width:@((int)Math.Min(100, report.DetonationRate * 100))%"></span></div>
+    </div>
+    <div class="metric">
+        <div class="label">Mean time to detect</div>
+        <div class="metric-value">@Display.Hours(report.MeanTimeToDetectHours)</div>
+        <div class="metric-note">from arming to first use</div>
+    </div>
+    <div class="metric">
+        <div class="label">Mean time to contain</div>
+        <div class="metric-value">@Display.Hours(report.MeanTimeToContainHours)</div>
+        <div class="metric-note">from open to contained</div>
+    </div>
+    <div class="metric">
+        <div class="label">False positive rate</div>
+        <div class="metric-value">@Display.Percent(report.FalsePositiveRate)</div>
+        <div class="metric-note">of @incidents.Count incidents</div>
+    </div>
+    <div class="metric">
+        <div class="label">Cold tokens</div>
+        <div class="metric-value">@report.ColdTokens</div>
+        <div class="metric-note">armed a week, never touched</div>
+    </div>
+</div>
+
+<div class="columns">
+    <div class="stack">
+        <section class="panel">
+            <div class="panel-head">
+                <h2 class="panel-title">Coverage by asset</h2>
+                <span class="label">crown assets first</span>
+            </div>
+            <table class="list">
+                <thead>
+                <tr>
+                    <th>Asset</th>
+                    <th>Kind</th>
+                    <th>Criticality</th>
+                    <th class="num">Tokens</th>
+                    <th class="num">Armed</th>
+                    <th class="num">Fired</th>
+                </tr>
+                </thead>
+                <tbody>
+                @foreach (var row in byAsset)
+                {
+                    <tr>
+                        <td>@row.Asset.Name</td>
+                        <td class="muted">@row.Asset.Kind.Label()</td>
+                        <td>@row.Asset.Criticality</td>
+                        <td class="num">@row.Total</td>
+                        <td class="num">@row.Armed</td>
+                        <td class="num">@row.Detonated</td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </section>
+
+        <section class="panel">
+            <div class="panel-head">
+                <h2 class="panel-title">Rule attribution</h2>
+                <span class="label">how incidents were built</span>
+            </div>
+            <div class="panel-body stack-tight">
+                @if (attribution.Count == 0)
+                {
+                    <p class="note">No correlation rule has fired yet.</p>
+                }
+                else
+                {
+                    @foreach (var pair in attribution.OrderByDescending(p => p.Value))
+                    {
+                        <div>
+                            <div class="row">
+                                <span class="mono" style="font-size:12px">@pair.Key</span>
+                                <span class="spacer"></span>
+                                <span class="muted num">@pair.Value</span>
+                            </div>
+                            <div class="bar"><span style="width:@((int)Math.Round(pair.Value * 100.0 / ruleTotal))%"></span></div>
+                        </div>
+                    }
+                }
+            </div>
+        </section>
+    </div>
+
+    <div class="stack">
+        <section class="panel">
+            <div class="panel-head">
+                <h2 class="panel-title">Campaigns</h2>
+            </div>
+            <table class="list">
+                <thead>
+                <tr>
+                    <th>Campaign</th>
+                    <th class="num">Tokens</th>
+                    <th class="num">Fired</th>
+                    <th class="num">Cold</th>
+                </tr>
+                </thead>
+                <tbody>
+                @foreach (var row in byCampaign)
+                {
+                    <tr>
+                        <td>
+                            <div>@row.Campaign.Name</div>
+                            <div class="muted" style="font-size:11.5px">@row.Campaign.Owner</div>
+                        </td>
+                        <td class="num">@row.Total</td>
+                        <td class="num">@row.Detonated</td>
+                        <td class="num">@row.Cold</td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </section>
+
+        <section class="panel">
+            <div class="panel-head">
+                <h2 class="panel-title">Cold tokens</h2>
+                <span class="label">armed, never touched</span>
+            </div>
+            <div class="panel-body stack-tight">
+                <p class="note">
+                    A token that never fires is not proof of safety. Either it is placed where nobody goes, or the
+                    estate is quiet. Both are worth knowing.
+                </p>
+                @foreach (var token in cold)
+                {
+                    <div class="row">
+                        <a href="/tokens/@token.Id" style="font-size:13px">@token.Label</a>
+                        <span class="spacer"></span>
+                        <span class="muted num" style="font-size:11.5px">@Display.Age(token.ArmedAt, now)</span>
+                    </div>
+                }
+            </div>
+        </section>
+    </div>
+</div>

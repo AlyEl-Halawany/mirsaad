@@ -1,0 +1,157 @@
+@page "{id:guid}"
+@inject MirsaadDbContext Db
+@inject Mirsaad.Domain.Common.IClock Clock
+@{
+    var token = await Db.Tokens.FirstOrDefaultAsync(t => t.Id == (Guid)RouteData.Values["id"]!);
+    if (token is null)
+    {
+        Response.StatusCode = 404;
+        return;
+    }
+
+    ViewData["Title"] = token.Label;
+    var now = Clock.UtcNow;
+    var campaign = await Db.Campaigns.FirstAsync(c => c.Id == token.CampaignId);
+    var asset = await Db.Assets.FirstAsync(a => a.Id == token.AssetId);
+    var incidents = await Db.Incidents.ToDictionaryAsync(i => i.Id, i => i.Reference);
+    var hits = await Db.Hits
+        .Where(h => h.TokenId == token.Id)
+        .OrderByDescending(h => h.OccurredAt)
+        .Take(20)
+        .ToListAsync();
+}
+
+<div class="page-head">
+    <div>
+        <p class="label">@token.Kind.Label() · @campaign.Name</p>
+        <h1 class="page-title">@token.Label</h1>
+        <p class="page-lede">@token.PlacementHint</p>
+    </div>
+    <div class="page-actions">
+        <span class="@Display.TokenStatusClass(token.Status)">@token.Status.Label()</span>
+        @if (token.Status == TokenStatus.Armed)
+        {
+            <button class="btn btn-danger" data-action="detonate" data-token-id="@token.Id">Detonate</button>
+        }
+    </div>
+</div>
+
+<div class="columns">
+    <div class="stack">
+        <section class="panel">
+            <div class="panel-head">
+                <h2 class="panel-title">Hits on this token</h2>
+                <span class="label">@token.HitCount total</span>
+            </div>
+            @if (hits.Count == 0)
+            {
+                <p class="empty">Never touched. A token that stays silent is either well hidden or well placed.</p>
+            }
+            else
+            {
+                <table class="list">
+                    <thead>
+                    <tr>
+                        <th>When</th>
+                        <th>Classified</th>
+                        <th>Source</th>
+                        <th>Request</th>
+                        <th>Incident</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    @foreach (var hit in hits)
+                    {
+                        <tr>
+                            <td class="num muted">@Display.Stamp(hit.OccurredAt)</td>
+                            <td>
+                                <div>@hit.Classification.Label()</div>
+                                <div class="muted num" style="font-size:11px">@Display.Percent(hit.Confidence)</div>
+                            </td>
+                            <td class="mono">
+                                <div>@hit.SourceIp</div>
+                                <div class="muted" style="font-size:11px">@Display.Short(hit.UserAgent ?? "no user agent", 42)</div>
+                            </td>
+                            <td class="mono" style="font-size:11px">@hit.Method @Display.Short(hit.Path, 34)</td>
+                            <td class="mono">
+                                @if (hit.IncidentId is { } incidentId && incidents.TryGetValue(incidentId, out var reference))
+                                {
+                                    <a href="/incidents/@incidentId">@reference</a>
+                                }
+                                else
+                                {
+                                    <span class="muted">—</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            }
+        </section>
+
+        @if (hits.Count > 0)
+        {
+            <section class="panel">
+                <div class="panel-head">
+                    <h2 class="panel-title">Most recent payload</h2>
+                    <span class="label">as received</span>
+                </div>
+                <div class="panel-body">
+                    <pre class="evidence">@hits[0].RawPayload</pre>
+                </div>
+            </section>
+        }
+    </div>
+
+    <div class="stack">
+        <section class="panel">
+            <div class="panel-head"><h2 class="panel-title">Recognition</h2></div>
+            <div class="panel-body">
+                <dl class="kv">
+                    <dt>Tag</dt><dd class="mono">@token.Tag</dd>
+                    <dt>Identifier</dt><dd class="mono">@token.PublicIdentifier</dd>
+                    <dt>Fingerprint</dt><dd class="hash">@token.Fingerprint</dd>
+                    <dt>Match on</dt>
+                    <dd>@(token.Kind == TokenKind.SshPrivateKey ? "SHA-256 public key fingerprint" : "tag embedded in the credential")</dd>
+                </dl>
+                <p class="note" style="margin-top:14px">
+                    The secret itself is not stored. Recognition works because the credential carries a tag derived
+                    from this token's id and the server pepper, so a leaked copy can be traced back here without
+                    keeping a copy of it.
+                </p>
+            </div>
+        </section>
+
+        <section class="panel">
+            <div class="panel-head"><h2 class="panel-title">Placement</h2></div>
+            <div class="panel-body">
+                <dl class="kv">
+                    <dt>Campaign</dt><dd>@campaign.Name</dd>
+                    <dt>Owner</dt><dd>@campaign.Owner</dd>
+                    <dt>Asset</dt><dd>@asset.Name</dd>
+                    <dt>Location</dt><dd>@asset.Identifier</dd>
+                    <dt>Criticality</dt><dd>@asset.Criticality</dd>
+                    <dt>Armed</dt><dd>@Display.Stamp(token.ArmedAt)</dd>
+                    <dt>Dormancy</dt>
+                    <dd>@(token.DormancyDays is { } days ? $"{days:0} days silent before the first hit" : "still silent")</dd>
+                </dl>
+            </div>
+        </section>
+
+        <section class="panel">
+            <div class="panel-head"><h2 class="panel-title">History</h2></div>
+            <div class="panel-body">
+                <dl class="kv">
+                    <dt>Created</dt><dd>@Display.Stamp(token.CreatedAt)</dd>
+                    <dt>Last hit</dt><dd>@Display.Stamp(token.LastHitAt) <span class="muted">(@Display.Age(token.LastHitAt, now))</span></dd>
+                    <dt>Status</dt><dd>@token.Status.Label()</dd>
+                    @if (token.QuarantineReason is not null)
+                    {
+                        <dt>Reason</dt><dd>@token.QuarantineReason</dd>
+                    }
+                </dl>
+            </div>
+        </section>
+    </div>
+</div>
