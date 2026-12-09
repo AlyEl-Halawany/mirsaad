@@ -3,7 +3,8 @@
 @inject Mirsaad.Domain.Common.IClock Clock
 @inject OperatorSession Session
 @{
-    var incident = await Db.Incidents.FirstOrDefaultAsync(i => i.Id == (Guid)RouteData.Values["id"]!);
+    var routeId = Guid.Parse(RouteData.Values["id"]!.ToString()!);
+    var incident = await Db.Incidents.FirstOrDefaultAsync(i => i.Id == routeId);
     if (incident is null)
     {
         Response.StatusCode = 404;

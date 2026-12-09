@@ -18,6 +18,10 @@ const chrome = process.env.CHROME_PATH ?? '/usr/bin/google-chrome';
 
 const shot = async (page, name) => {
   await new Promise((resolve) => setTimeout(resolve, 900));
+  const body = await page.content();
+  if (body.includes('unhandled exception') || body.includes('An unhandled exception') || body.includes("page can't be found")) {
+    throw new Error(`refusing to save ${name}: the page did not render`);
+  }
   await page.screenshot({ path: `${outDir}${name}.png`, fullPage: false });
   console.log('captured', name);
 };

@@ -2,7 +2,8 @@
 @inject MirsaadDbContext Db
 @inject Mirsaad.Domain.Common.IClock Clock
 @{
-    var token = await Db.Tokens.FirstOrDefaultAsync(t => t.Id == (Guid)RouteData.Values["id"]!);
+    var routeId = Guid.Parse(RouteData.Values["id"]!.ToString()!);
+    var token = await Db.Tokens.FirstOrDefaultAsync(t => t.Id == routeId);
     if (token is null)
     {
         Response.StatusCode = 404;
