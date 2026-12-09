@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Mirsaad.Domain/Mirsaad.Domain.csproj" />
+    <Project Path="src/Mirsaad.Infrastructure/Mirsaad.Infrastructure.csproj" />
+    <Project Path="src/Mirsaad.Web/Mirsaad.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Mirsaad.Domain.Tests/Mirsaad.Domain.Tests.csproj" />
+    <Project Path="tests/Mirsaad.Web.Tests/Mirsaad.Web.Tests.csproj" />
+  </Folder>
+</Solution>

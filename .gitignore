@@ -1,0 +1,21 @@
+bin/
+obj/
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# local data
+*.db
+*.db-shm
+*.db-wal
+/data/
+
+# node tooling for the screenshot script
+node_modules/
+package-lock.json
+
+# os
+.DS_Store
+Thumbs.db
