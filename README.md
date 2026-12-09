@@ -95,7 +95,7 @@ flowchart LR
 docker compose up --build
 ```
 
-Then open <http://localhost:8080>. The console seeds two weeks of history on first boot — three campaigns, forty tokens across the six kinds, three ingestion sources, six cases in different states — and signs you in with:
+Then open <http://localhost:8080>. The console seeds two weeks of history on first boot — three campaigns, 38 tokens across the six kinds, three ingestion sources, six cases in different states — and signs you in with:
 
 | Operator | Email | Role |
 | --- | --- | --- |
@@ -170,7 +170,7 @@ Stated because they are real, not because they are hidden:
 - Alerting is in-console only. There is no email, pager or webhook fan-out; the live hub pushes to open browsers.
 - Sessions are cookie-based with seeded local accounts. There is no OIDC/SAML integration, so an enterprise deployment would sit it behind its own proxy.
 - The demo seed is deterministic in shape, not in content: token tags depend on the pepper, so they differ per deployment.
-- `Mirsaad.Web.Tests` is scaffolding; the behaviour that matters is covered at the domain layer where it can be asserted precisely.
+- The behaviour that matters is tested at the domain layer; there are no browser tests, so a layout regression would only be caught by looking.
 
 ## License
 

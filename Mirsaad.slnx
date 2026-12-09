@@ -6,6 +6,5 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Mirsaad.Domain.Tests/Mirsaad.Domain.Tests.csproj" />
-    <Project Path="tests/Mirsaad.Web.Tests/Mirsaad.Web.Tests.csproj" />
   </Folder>
 </Solution>
