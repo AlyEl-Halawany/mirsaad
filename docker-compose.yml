@@ -1,0 +1,32 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: mirsaad
+      POSTGRES_USER: mirsaad
+      POSTGRES_PASSWORD: mirsaad
+    volumes:
+      - mirsaad-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mirsaad -d mirsaad"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  mirsaad:
+    build:
+      context: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      Database__Provider: postgres
+      ConnectionStrings__Postgres: "Host=postgres;Database=mirsaad;Username=mirsaad;Password=mirsaad"
+      Mirsaad__TokenPepper: "compose-demo-pepper"
+      Mirsaad__CaseSigningKey: "compose-demo-signing-key"
+      Mirsaad__SeedDemoData: "true"
+    ports:
+      - "8080:8080"
+
+volumes:
+  mirsaad-pgdata:
