@@ -16,7 +16,7 @@ Paper and ink, oxide red for anything that is a live threat: a case file on a de
 plant  ->  wait  ->  detect  ->  correlate  ->  case  ->  respond  ->  seal
 ```
 
-**Plant.** Six kinds of token, each carrying a 10-character tag derived by HMAC-SHA256 from the token id and a server-side pepper. The tag lives where a human or a scanner would actually look: the AWS access key id (`AKIA<tag>`), the database user name (`svc_<tag>`), the bearer token prefix (`mrsd_<tag>_…`), the canary document id (`MRD-<tag>`), the decoy service user (`deploy_<tag>`). SSH keys are the exception: no room for a tag, so they are recognised by public-key fingerprint. Recognition is a lookup on the tag, which means the platform can name the token behind a leaked secret without ever storing the secret.
+**Plant.** Six kinds of token. Five carry a 10-character tag derived by HMAC-SHA256 from the token id and a server-side pepper, in the place a human or a scanner would actually look: the AWS access key id (`AKIA<tag>`), the database user name (`svc_<tag>`), the bearer token prefix (`mrsd_<tag>_…`), the canary document id (`MRD-<tag>`), the decoy service user (`deploy_<tag>`). SSH keys are the exception: the key format is fixed and a key with a tag spliced into it would not load, so a key is recognised by the SHA-256 fingerprint of its public key instead. Recognition is a lookup on the tag or on the fingerprint, which means the platform can name the token behind a leaked secret without ever storing the secret itself.
 
 **Detect.** Three ingestion paths, all signed or authenticated, all idempotent on replay:
 
