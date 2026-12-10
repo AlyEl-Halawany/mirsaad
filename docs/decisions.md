@@ -16,7 +16,7 @@ Short records of the choices that shaped Mirsaad, with the alternative that was 
 
 **Context.** Rules like "three uses in thirty minutes" are easy to write and easy to make useless. A vulnerability scanner walking a bucket listing trips every volume rule in the book.
 
-**Decision.** Every hit is classified first — misuse, insider risk, scanner, automated sweep, internal — and the classifier's verdict is an input to the correlator rather than something the console shows afterwards.
+**Decision.** Every hit is classified first (automated scan, credential misuse, document access, insider risk, unclassified), and the classifier's verdict is an input to the correlator rather than something the console shows afterwards.
 
 **Why.** Severity is a function of intent and volume together. A `GetCallerIdentity` from a residential address and a `ListBuckets` from a scanner's address range are the same event type and completely different signals. Putting the verdict first means a case's severity already accounts for it, instead of an analyst having to mentally discount a Critical that a scanner produced.
 
