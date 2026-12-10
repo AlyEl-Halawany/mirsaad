@@ -58,7 +58,7 @@ flowchart LR
     attacker[Whoever found the credential]
   end
 
-  subgraph web[Mirsaad.Web · Razor Pages + HTMX + SignalR]
+  subgraph web[Mirsaad.Web · Razor Pages + SignalR]
     ingest[Ingestion endpoints<br/>HMAC + replay guard]
     decoy[Decoy endpoints<br/>/d /b]
     console[Console pages]
