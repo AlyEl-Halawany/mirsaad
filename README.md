@@ -46,7 +46,7 @@ A new hit either opens a case or attaches to the open case for that source — t
 
 **Respond.** Playbooks are declarative step lists. Each step names an action, and an action that changes the world (blocking an IP, disabling a key, rotating neighbours) declares the approval it needs and the role that may give it. The executor runs automatic steps until it reaches a step that needs a human, then stops and says so. A rejection aborts the run and marks the remaining steps skipped rather than pretending they ran; a failing action fails the run rather than continuing on a half-applied playbook.
 
-**Seal.** Closing a case builds a Merkle tree over every evidence item: each leaf is `SHA256(kind || capturedAt || payload)`, the root is stored on the incident, and each item keeps its proof path. Anyone can later verify a single item against the root without re-reading the whole bundle. The bundle export carries the root and the proofs.
+**Seal.** Closing a case builds a Merkle tree over every evidence item: each leaf is `SHA256(kind + "\n" + content)` over the item's kind and stored content, the root is stored on the incident and signed with the case key, and each item keeps its proof path. Anyone can later verify a single item against the root without re-reading the whole bundle. The bundle export carries the root and the proofs.
 
 ## Architecture
 
