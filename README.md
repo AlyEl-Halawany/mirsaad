@@ -28,7 +28,7 @@ plant  ->  wait  ->  detect  ->  correlate  ->  case  ->  respond  ->  seal
 
 Only the webhook is signed: an HMAC-SHA256 over the timestamp and the body, compared in constant time and refused outside a short window, so a captured request cannot be replayed the next day. The decoy endpoints and the beacon are open by design, because the attacker is not a client there and there is no shared secret to sign with. They stay attributable without one: the tag in the path can only come from a deployment holding the pepper, and it names the token that was touched.
 
-A hit is classified before it is correlated: `credential misuse`, `insider risk`, `scanner`, `automated sweep`, `internal`. Classification reads the shape of the request — a `GetCallerIdentity` from a Tor exit node is not the same event as a `ListBuckets` from a build agent, and neither is the same as a request that arrived from inside the estate.
+A hit is classified before it is correlated, into one of five values: `AutomatedScan`, `CredentialMisuse`, `DocumentAccess`, `InsiderRisk` or `Unknown`, which the console shows as automated scan, credential misuse, document access, insider risk and unclassified. Classification reads the shape of the request (the user agent, whether the source is inside the estate, which surface the credential was presented to, and whether a form was filled in), so a scanner's sweep, a submitted login and an authentication from a build agent do not end up with the same verdict.
 
 **Correlate.** Seven rules, each with an explicit window and an explicit effect on severity. They are declared once, in `CorrelationRuleCatalogue`, and that same list feeds the Rules page, so the console cannot describe a rule differently from how it behaves.
 
