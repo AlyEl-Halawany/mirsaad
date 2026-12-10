@@ -18,13 +18,15 @@ plant  ->  wait  ->  detect  ->  correlate  ->  case  ->  respond  ->  seal
 
 **Plant.** Six kinds of token. Five carry a 10-character tag derived by HMAC-SHA256 from the token id and a server-side pepper, in the place a human or a scanner would actually look: the AWS access key id (`AKIA<tag>`), the database user name (`svc_<tag>`), the bearer token prefix (`mrsd_<tag>_…`), the canary document id (`MRD-<tag>`), the decoy service user (`deploy_<tag>`). SSH keys are the exception: the key format is fixed and a key with a tag spliced into it would not load, so a key is recognised by the SHA-256 fingerprint of its public key instead. Recognition is a lookup on the tag or on the fingerprint, which means the platform can name the token behind a leaked secret without ever storing the secret itself.
 
-**Detect.** Three ingestion paths, all signed or authenticated, all idempotent on replay:
+**Detect.** Three ingestion paths, all idempotent on replay:
 
 | Path | What arrives | Why it exists |
 | --- | --- | --- |
 | Signed webhook (`POST /api/ingest/{slug}`) | CloudTrail events, database audit rows, paste-site reports | The real deployment shape: something else already knows a credential was used |
 | Decoy endpoint (`/d/{slug}/…`) | Any request to a fake service, with headers and body | Catches a person typing the credential into a login form |
 | Beacon (`/b/{tag}.gif`) | A fetch of the image embedded in a canary document | Proves the document was opened, not just that it moved |
+
+Only the webhook is signed: an HMAC-SHA256 over the timestamp and the body, compared in constant time and refused outside a short window, so a captured request cannot be replayed the next day. The decoy endpoints and the beacon are open by design, because the attacker is not a client there and there is no shared secret to sign with. They stay attributable without one: the tag in the path can only come from a deployment holding the pepper, and it names the token that was touched.
 
 A hit is classified before it is correlated: `credential misuse`, `insider risk`, `scanner`, `automated sweep`, `internal`. Classification reads the shape of the request — a `GetCallerIdentity` from a Tor exit node is not the same event as a `ListBuckets` from a build agent, and neither is the same as a request that arrived from inside the estate.
 
