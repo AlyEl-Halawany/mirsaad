@@ -180,6 +180,10 @@ dotnet test
 
 The decisions worth arguing about, and what the alternative was, are in [docs/decisions.md](docs/decisions.md). The short version: tags over stored secrets, classification before correlation, a source scored before its hit is believed, one open case per case key rather than per address, approval gates declared by the action rather than by the page, and an ordered Merkle manifest with the case metadata inside the signature rather than a root over whatever the rows say today.
 
+## Threat model and incident response
+
+The threat model, the first fifteen minutes of a Critical case, and the limitations I would fix next are in [docs/threat-model.md](docs/threat-model.md), [docs/operator-runbook.md](docs/operator-runbook.md) and [docs/limitations.md](docs/limitations.md).
+
 ## Limitations
 
 Stated because they are real, not because they are hidden:
