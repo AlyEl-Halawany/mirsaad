@@ -48,6 +48,8 @@ public sealed class MirsaadDbContext(DbContextOptions<MirsaadDbContext> options)
 
     public DbSet<SourceProfile> SourceProfiles => Set<SourceProfile>();
 
+    public DbSet<EvidenceSeal> EvidenceSeals => Set<EvidenceSeal>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(MirsaadDbContext).Assembly);

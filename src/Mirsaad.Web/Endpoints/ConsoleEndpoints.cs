@@ -45,6 +45,7 @@ public static class ConsoleEndpoints
         app.MapPost("/api/incidents/{id:guid}/transition", TransitionAsync).RequireAuthorization("Responder");
         app.MapPost("/api/incidents/{id:guid}/seal", SealAsync).RequireAuthorization("Operator");
         app.MapGet("/api/incidents/{id:guid}/bundle", BundleAsync).RequireAuthorization("Operator");
+        app.MapPost("/api/incidents/{id:guid}/evidence/verify", VerifyEvidenceAsync).RequireAuthorization("Operator");
         app.MapPost("/api/playbook-runs/{id:guid}/approve", ApproveAsync).RequireAuthorization("Responder");
         app.MapPost("/api/playbook-runs/{id:guid}/reject", RejectAsync).RequireAuthorization("Responder");
         app.MapPost("/api/tokens", CreateTokenAsync).RequireAuthorization("Admin");
@@ -173,6 +174,34 @@ public static class ConsoleEndpoints
         {
             return Results.BadRequest(new { error = ex.Message });
         }
+    }
+
+    /// <summary>
+    /// Re-derives the seal from the rows that exist now. This is the call a responder makes when a
+    /// case is questioned, and it answers with which record changed rather than only that something did.
+    /// </summary>
+    private static async Task<IResult> VerifyEvidenceAsync(Guid id, MirsaadDbContext db, CaseSealer sealer)
+    {
+        var incident = await db.Incidents.FirstOrDefaultAsync(i => i.Id == id);
+        if (incident is null)
+        {
+            return Results.NotFound(new { error = "no such incident" });
+        }
+
+        var verification = await sealer.VerifyAsync(incident);
+
+        return Results.Json(new
+        {
+            verdict = verification.Verdict.ToString(),
+            intact = verification.Intact,
+            summary = verification.Summary,
+            problems = verification.Problems,
+            sealedRecords = verification.SealedLeafCount,
+            currentRecords = verification.CurrentLeafCount,
+            verifiedPositions = verification.VerifiedPositions,
+            divergentPositions = verification.DivergentPositions,
+            caseMetadataIntact = verification.CaseMetadataIntact
+        });
     }
 
     private static async Task<IResult> BundleAsync(Guid id, MirsaadDbContext db, CaseSealer sealer)

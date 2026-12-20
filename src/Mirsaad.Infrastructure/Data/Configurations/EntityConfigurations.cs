@@ -283,3 +283,25 @@ public sealed class SourceProfileConfiguration : IEntityTypeConfiguration<Source
         builder.HasIndex(p => p.Prefix);
     }
 }
+
+public sealed class EvidenceSealConfiguration : IEntityTypeConfiguration<EvidenceSeal>
+{
+    public void Configure(EntityTypeBuilder<EvidenceSeal> builder)
+    {
+        builder.ToTable("evidence_seals");
+        builder.HasKey(s => s.Id);
+        builder.Property(s => s.ManifestRoot).HasMaxLength(80).IsRequired();
+        builder.Property(s => s.ManifestSignature).HasMaxLength(80).IsRequired();
+        builder.Property(s => s.CaseDigest).HasMaxLength(80).IsRequired();
+        builder.Property(s => s.LeafHashes)
+            .HasConversion(new JsonValueConverter<List<string>>(), new JsonValueComparer<List<string>>())
+            .HasColumnName("leaf_hashes")
+            .IsRequired();
+        builder.Property(s => s.ContentHashes)
+            .HasConversion(new JsonValueConverter<List<string>>(), new JsonValueComparer<List<string>>())
+            .HasColumnName("content_hashes")
+            .IsRequired();
+        builder.Ignore(s => s.LeafCount);
+        builder.HasIndex(s => s.IncidentId).IsUnique();
+    }
+}

@@ -21,7 +21,7 @@ public sealed class EvidenceItem
         Kind = kind;
         Description = description;
         Content = content;
-        ContentHash = EvidenceManifest.HashLeaf(kind, content);
+        ContentHash = EvidenceManifest.HashLeafOrdered(incidentId, position, kind, content);
         Position = position;
         CreatedAt = createdAt;
     }
@@ -50,6 +50,13 @@ public sealed class EvidenceItem
 /// </summary>
 public static class EvidenceManifest
 {
+    /// <summary>The format the sealer writes. Version 1 stays readable so a bundle exported before it still verifies.</summary>
+    public const int OrderedFormat = 2;
+
+    private const string LeafDomain = "mirsaad-leaf-v2";
+    private const string NodeDomain = "mirsaad-node-v2";
+    private const string ContentDomain = "mirsaad-content-v2";
+
     public static string HashLeaf(string kind, string content)
     {
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(kind + "\n" + content));
@@ -128,6 +135,135 @@ public static class EvidenceManifest
         }
 
         return string.Equals(current, root, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A leaf that binds the case, the position in the case and the content together. Binding the
+    /// position is what makes a reordering visible; binding the case is what stops a leaf being lifted
+    /// out of one case and into another.
+    /// </summary>
+    public static string HashLeafOrdered(Guid incidentId, int position, string kind, string content)
+    {
+        var material = string.Join('\n', LeafDomain, incidentId.ToString("N"), position.ToString(), kind, content);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(material))).ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// A hash of what a record says, without where it sits. It is never used for integrity, only to
+    /// tell a rearranged case apart from a rewritten one when a verification fails.
+    /// </summary>
+    public static string HashContent(Guid incidentId, string kind, string content)
+    {
+        var material = string.Join('\n', ContentDomain, incidentId.ToString("N"), kind, content);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(material))).ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// Ordered, domain-separated pair hashing. Two properties matter that version 1 does not have:
+    /// the two inputs are not interchangeable, so the tree encodes order; and a leaf hash can never
+    /// equal a node hash, so a two-leaf case cannot collide with a three-leaf one. An odd node is
+    /// carried up unchanged rather than duplicated.
+    /// </summary>
+    public static string HashNode(string left, string right)
+    {
+        var material = string.Join('\n', NodeDomain, left, right);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(material))).ToLowerInvariant();
+    }
+
+    public static string BuildRootOrdered(IReadOnlyList<string> leafHashes)
+    {
+        if (leafHashes.Count == 0)
+        {
+            return HashLeafOrdered(Guid.Empty, 0, "empty", string.Empty);
+        }
+
+        var level = leafHashes.ToList();
+        while (level.Count > 1)
+        {
+            var next = new List<string>((level.Count + 1) / 2);
+            for (var i = 0; i < level.Count; i += 2)
+            {
+                next.Add(i + 1 < level.Count ? HashNode(level[i], level[i + 1]) : level[i]);
+            }
+
+            level = next;
+        }
+
+        return level[0];
+    }
+
+    public static IReadOnlyList<string> BuildProofOrdered(IReadOnlyList<string> leafHashes, int index)
+    {
+        if (leafHashes.Count == 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(leafHashes), "A proof needs at least one leaf.");
+        }
+
+        if (index < 0 || index >= leafHashes.Count)
+        {
+            throw new ArgumentOutOfRangeException(nameof(index));
+        }
+
+        var proof = new List<string>();
+        var level = leafHashes.ToList();
+        var position = index;
+
+        while (level.Count > 1)
+        {
+            var rightChild = position % 2 == 1;
+            if (rightChild || position + 1 < level.Count)
+            {
+                proof.Add(rightChild ? level[position - 1] : level[position + 1]);
+            }
+
+            var next = new List<string>((level.Count + 1) / 2);
+            for (var i = 0; i < level.Count; i += 2)
+            {
+                next.Add(i + 1 < level.Count ? HashNode(level[i], level[i + 1]) : level[i]);
+            }
+
+            position /= 2;
+            level = next;
+        }
+
+        return proof;
+    }
+
+    /// <summary>
+    /// Walks one leaf to the root using the position it was sealed at, so a proof only verifies in the
+    /// place it came from.
+    /// </summary>
+    public static bool VerifyOrdered(string leafHash, int position, IReadOnlyList<string> proof, int leafCount, string root)
+    {
+        if (leafCount <= 0 || position < 0 || position >= leafCount)
+        {
+            return false;
+        }
+
+        var current = leafHash;
+        var index = position;
+        var count = leafCount;
+        var consumed = 0;
+
+        while (count > 1)
+        {
+            var rightChild = index % 2 == 1;
+            if (rightChild || index + 1 < count)
+            {
+                if (consumed >= proof.Count)
+                {
+                    return false;
+                }
+
+                var sibling = proof[consumed++];
+                current = rightChild ? HashNode(sibling, current) : HashNode(current, sibling);
+            }
+
+            index /= 2;
+            count = (count + 1) / 2;
+        }
+
+        return consumed == proof.Count && string.Equals(current, root, StringComparison.Ordinal);
     }
 
     private static string HashPair(string left, string right)
