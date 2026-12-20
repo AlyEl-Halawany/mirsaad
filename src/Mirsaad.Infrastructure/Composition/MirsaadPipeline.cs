@@ -8,6 +8,7 @@ using Mirsaad.Infrastructure.Configuration;
 using Mirsaad.Infrastructure.Data;
 using Mirsaad.Infrastructure.Detection;
 using Mirsaad.Infrastructure.Playbooks;
+using Mirsaad.Infrastructure.Sources;
 
 namespace Mirsaad.Infrastructure.Composition;
 
@@ -45,6 +46,7 @@ public sealed class MirsaadPipeline
 
         var history = new EfHitHistory(db);
         var networks = new NetworkClassifier(options.InternalCidrs);
+        var profiles = new SourceProfileStore(db);
 
         IResponseAction[] actions =
         [
@@ -58,7 +60,17 @@ public sealed class MirsaadPipeline
 
         var executor = new PlaybookExecutor(actions);
         var playbooks = new PlaybookService(db, executor, clock, notifier);
-        var ingestion = new HitIngestionService(db, recognizer, classifier, correlator, history, networks, playbooks, clock, notifier);
+        var ingestion = new HitIngestionService(
+            db,
+            recognizer,
+            classifier,
+            correlator,
+            history,
+            networks,
+            profiles,
+            playbooks,
+            clock,
+            notifier);
 
         return new MirsaadPipeline
         {

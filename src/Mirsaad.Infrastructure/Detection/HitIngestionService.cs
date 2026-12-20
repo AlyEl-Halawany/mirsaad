@@ -5,11 +5,14 @@ using Mirsaad.Domain.Correlation;
 using Mirsaad.Domain.Detection;
 using Mirsaad.Domain.Detection.Classification;
 using Mirsaad.Domain.Detection.Ingest;
+using Mirsaad.Domain.Escalation;
 using Mirsaad.Domain.Evidence;
 using Mirsaad.Domain.Incidents;
+using Mirsaad.Domain.Sources;
 using Mirsaad.Domain.Tokens;
 using Mirsaad.Infrastructure.Configuration;
 using Mirsaad.Infrastructure.Playbooks;
+using Mirsaad.Infrastructure.Sources;
 
 namespace Mirsaad.Infrastructure.Detection;
 
@@ -20,15 +23,19 @@ public sealed record IngestOutcome(
     Guid? IncidentId = null,
     string? IncidentReference = null,
     bool IncidentOpened = false,
-    string? Severity = null)
+    string? Severity = null,
+    bool Throttled = false,
+    string? CaseKey = null,
+    string? Reputation = null)
 {
     public static IngestOutcome Rejected(string reason) => new(false, reason);
 }
 
 /// <summary>
-/// The pipeline: recognise the credential, classify the use, write the hit, correlate it, open or
-/// extend the incident, snapshot the evidence, start the playbook and tell the console. Every step
-/// records why it did what it did, so a hit can be replayed by hand from the case file.
+/// The pipeline: recognise the credential, weigh the source, classify the use, write the hit,
+/// correlate it, open or extend the case, snapshot the evidence, start the playbook and tell the
+/// console. Every step records why it did what it did, so a hit can be replayed by hand from the
+/// case file.
 /// </summary>
 public sealed class HitIngestionService(
     MirsaadDbContext db,
@@ -37,6 +44,7 @@ public sealed class HitIngestionService(
     IncidentCorrelator correlator,
     EfHitHistory history,
     NetworkClassifier networks,
+    SourceProfileStore profiles,
     PlaybookService playbooks,
     IClock clock,
     ILiveNotifier notifier)
@@ -67,11 +75,18 @@ public sealed class HitIngestionService(
             return IngestOutcome.Rejected("this event was already recorded");
         }
 
+        var now = clock.UtcNow;
+        var address = SourceAddress.Parse(hit.SourceIp);
+        var profile = await profiles.GetOrCreateAsync(address, now, cancellationToken);
+
         var requestsInWindow = await db.Hits.CountAsync(
             h => h.SourceIp == hit.SourceIp && h.OccurredAt >= hit.OccurredAt - RequestWindow,
             cancellationToken);
 
         var isInternal = networks.IsInternal(hit.SourceIp);
+        var interactive = IsInteractive(hit.SourceKind, hit.Method, hit.Path);
+        var agentFamily = SourceAttributionPolicy.AgentFamily(hit.UserAgent);
+
         var signals = new HitSignals(
             hit.SourceKind,
             token.Kind,
@@ -85,18 +100,54 @@ public sealed class HitIngestionService(
 
         var verdict = classifier.Classify(signals);
 
+        var deliberation = DeliberationScore.Compute(new DeliberationSignals(
+            InteractiveSubmission: interactive,
+            DormantToken: token.ArmedAt is { } armed && hit.OccurredAt - armed >= DormantTokenRule.Threshold,
+            OffHours: OffHoursRule.IsOffHours(hit.OccurredAt),
+            LowAndSlow: requestsInWindow is >= 2 and <= 5,
+            SignedSurface: hit.SourceKind == HitSourceKind.Webhook,
+            BrowserAgent: SourceAttributionPolicy.IsBrowserFamily(agentFamily),
+            RequestsFromSourceInWindow: requestsInWindow));
+
+        var assessment = SourceReputation.Assess(profile.SnapshotAt(now));
+        var adjusted = SourceReputation.Apply(verdict, assessment, verdict.Classification.IsDeliberate());
+
+        profile.Observe(
+            SourceReputation.Observe(
+                address,
+                token.Id,
+                token.CampaignId,
+                hit.UserAgent,
+                adjusted.Classification,
+                interactive,
+                deliberation,
+                now),
+            now);
+
+        var snapshot = profile.SnapshotAt(now);
+        var sharing = SharedSourceDetector.Assess(snapshot, requestsInWindow, interactive);
+        var attribution = SourceAttributionPolicy.Derive(address, sharing, hit.UserAgent, interactive);
+
+        // A deliberate use is never rate limited. What counts as deliberate here is the behaviour, not
+        // the label: a scanner that presents a real key is still a scanner, and letting its volume
+        // through on the strength of the label is exactly how a flood buries the one hit that matters.
+        var mustAdmit = interactive ||
+                        adjusted.Classification == HitClassification.InsiderRisk ||
+                        deliberation >= AdaptiveThresholdPolicy.For(SourceReputationTier.Unknown, false).MinimumDeliberation;
+        var admission = SourceRateLimit.Evaluate(profile, assessment.Tier, mustAdmit, now);
+
         var record = new Hit(
             token.Id,
             hit.SourceKind,
             hit.OccurredAt,
-            clock.UtcNow,
+            now,
             hit.SourceIp,
             hit.UserAgent,
             hit.Method,
             hit.Path,
-            verdict.Classification,
-            verdict.Confidence,
-            verdict.Reasons,
+            adjusted.Classification,
+            adjusted.Confidence,
+            adjusted.Reasons,
             dedupeKey,
             hit.RawPayload,
             sourceId);
@@ -104,24 +155,62 @@ public sealed class HitIngestionService(
         db.Hits.Add(record);
         token.RecordHit(hit.OccurredAt);
 
-        var decision = await CorrelateAsync(hit, token, record, verdict, isInternal, cancellationToken);
-        var (incident, opened) = await ApplyAsync(hit, token, record, verdict, decision, cancellationToken);
+        var decision = await CorrelateAsync(
+            hit,
+            token,
+            record,
+            adjusted,
+            assessment,
+            admission,
+            attribution,
+            sharing,
+            deliberation,
+            profile,
+            isInternal,
+            cancellationToken);
+
+        var (incident, opened) = await ApplyAsync(
+            hit,
+            token,
+            record,
+            adjusted,
+            decision,
+            admission,
+            cancellationToken);
 
         await db.SaveChangesAsync(cancellationToken);
+
+        if (incident is null)
+        {
+            return new IngestOutcome(
+                true,
+                admission.Reason,
+                record.Id,
+                null,
+                null,
+                false,
+                null,
+                !admission.Admitted,
+                attribution.CaseKey,
+                assessment.Tier.ToString());
+        }
 
         var run = await playbooks.TryStartAsync(incident, token, hit.SourceIp, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
 
-        await PublishAsync(incident, token, record, verdict, opened, run, cancellationToken);
+        await PublishAsync(incident, token, record, adjusted, opened, run, cancellationToken);
 
         return new IngestOutcome(
             true,
-            "recorded",
+            admission.Admitted ? "recorded" : admission.Reason,
             record.Id,
             incident.Id,
             incident.Reference,
             opened,
-            incident.Severity.Label());
+            incident.Severity.Label(),
+            !admission.Admitted,
+            attribution.CaseKey,
+            assessment.Tier.ToString());
     }
 
     private async Task<Honeytoken?> ResolveTokenAsync(NormalizedHit hit, CancellationToken cancellationToken)
@@ -146,22 +235,20 @@ public sealed class HitIngestionService(
         NormalizedHit hit,
         Honeytoken token,
         Hit record,
-        ClassificationResult verdict,
+        ReputationAdjustedVerdict verdict,
+        SourceReputationAssessment assessment,
+        IngestAdmission admission,
+        SourceAttribution attribution,
+        SharedSourceAssessment sharing,
+        double deliberation,
+        SourceProfile profile,
         bool isInternal,
         CancellationToken cancellationToken)
     {
         var sourceHistory = await history.RecentBySourceAsync(hit.SourceIp, hit.OccurredAt - HistoryWindow, cancellationToken);
         var tokenHistory = await history.RecentByTokenAsync(token.Id, hit.OccurredAt - HistoryWindow, cancellationToken);
 
-        var openIncidentId = await db.Incidents
-            .Where(i => i.Status == IncidentStatus.Open || i.Status == IncidentStatus.Triaged)
-            .Where(i => db.Hits.Any(h =>
-                h.IncidentId == i.Id &&
-                h.SourceIp == hit.SourceIp &&
-                h.OccurredAt >= hit.OccurredAt - HistoryWindow))
-            .OrderByDescending(i => i.OpenedAt)
-            .Select(i => (Guid?)i.Id)
-            .FirstOrDefaultAsync(cancellationToken);
+        var openIncidentId = await FindOpenCaseAsync(hit, attribution, sharing, cancellationToken);
 
         var current = new HitRecord(
             record.Id,
@@ -172,7 +259,18 @@ public sealed class HitIngestionService(
             token.SeverityIfTouched,
             verdict.Classification,
             hit.Method,
-            hit.Path);
+            hit.Path,
+            hit.UserAgent);
+
+        var source = new SourceContext(
+            assessment.Tier,
+            sharing.Shared,
+            sharing.Reason,
+            deliberation,
+            verdict.Confidence,
+            !admission.Admitted,
+            profile.SuppressedHits,
+            attribution.CaseKey);
 
         return correlator.Evaluate(new CorrelationInput(
             current,
@@ -180,17 +278,74 @@ public sealed class HitIngestionService(
             tokenHistory,
             token.ArmedAt,
             openIncidentId,
-            isInternal));
+            isInternal,
+            source));
     }
 
-    private async Task<(Incident Incident, bool Opened)> ApplyAsync(
+    /// <summary>
+    /// The open case this hit belongs to, matched on the case key rather than on the address, so two
+    /// subscribers behind one carrier NAT do not land in one case and one actor's flood does not
+    /// swallow another's.
+    /// </summary>
+    private async Task<Guid?> FindOpenCaseAsync(
+        NormalizedHit hit,
+        SourceAttribution attribution,
+        SharedSourceAssessment sharing,
+        CancellationToken cancellationToken)
+    {
+        var since = hit.OccurredAt - HistoryWindow;
+
+        var candidates = await db.Incidents
+            .Where(i => (i.Status == IncidentStatus.Open || i.Status == IncidentStatus.Triaged) && i.SealedAt == null)
+            .Where(i => db.Hits.Any(h => h.IncidentId == i.Id && h.SourceIp == hit.SourceIp && h.OccurredAt >= since))
+            .OrderByDescending(i => i.OpenedAt)
+            .Select(i => i.Id)
+            .Take(25)
+            .ToListAsync(cancellationToken);
+
+        if (candidates.Count == 0)
+        {
+            return null;
+        }
+
+        var rows = await db.Hits
+            .Where(h => h.IncidentId != null && candidates.Contains(h.IncidentId.Value) && h.SourceIp == hit.SourceIp && h.OccurredAt >= since)
+            .Select(h => new { h.IncidentId, h.SourceKind, h.Method, h.Path, h.UserAgent })
+            .ToListAsync(cancellationToken);
+
+        var address = SourceAddress.Parse(hit.SourceIp);
+        var matching = rows
+            .Where(row => CaseKeyFor(address, sharing, row.SourceKind, row.Method, row.Path, row.UserAgent) == attribution.CaseKey)
+            .Select(row => row.IncidentId!.Value)
+            .ToHashSet();
+
+        foreach (var candidate in candidates)
+        {
+            if (matching.Contains(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<(Incident? Incident, bool Opened)> ApplyAsync(
         NormalizedHit hit,
         Honeytoken token,
         Hit record,
-        ClassificationResult verdict,
+        ReputationAdjustedVerdict verdict,
         CorrelationDecision decision,
+        IngestAdmission admission,
         CancellationToken cancellationToken)
     {
+        if (!admission.Admitted && decision.AttachToIncidentId is null)
+        {
+            // Recorded, not escalated, and no case opened: this is the budget doing its job on a
+            // source that is already making too much noise to be worth a case per hit.
+            return (null, false);
+        }
+
         var opened = false;
         Incident incident;
 
@@ -198,7 +353,11 @@ public sealed class HitIngestionService(
         {
             incident = await db.Incidents.FirstAsync(i => i.Id == incidentId, cancellationToken);
             incident.RegisterDetection(hit.OccurredAt, hit.SourceIp, verdict.Classification.Label());
-            incident.Escalate(decision.Severity, decision.RiskScore, decision.Summary, clock.UtcNow);
+
+            if (admission.Admitted)
+            {
+                incident.Escalate(decision.Severity, decision.RiskScore, decision.Summary, clock.UtcNow);
+            }
         }
         else
         {
@@ -227,13 +386,16 @@ public sealed class HitIngestionService(
 
         record.AttachToIncident(incident.Id);
 
-        db.EvidenceItems.Add(new EvidenceItem(
-            incident.Id,
-            "hit-payload",
-            $"{verdict.Classification.Label()} from {hit.SourceIp} at {hit.OccurredAt:u}",
-            hit.RawPayload,
-            await NextEvidencePositionAsync(incident.Id, cancellationToken),
-            clock.UtcNow));
+        if (admission.Admitted)
+        {
+            db.EvidenceItems.Add(new EvidenceItem(
+                incident.Id,
+                "hit-payload",
+                $"{verdict.Classification.Label()} from {hit.SourceIp} at {hit.OccurredAt:u}",
+                hit.RawPayload,
+                await NextEvidencePositionAsync(incident.Id, cancellationToken),
+                clock.UtcNow));
+        }
 
         return (incident, opened);
     }
@@ -259,7 +421,7 @@ public sealed class HitIngestionService(
         Incident incident,
         Honeytoken token,
         Hit record,
-        ClassificationResult verdict,
+        ReputationAdjustedVerdict verdict,
         bool opened,
         Domain.Playbooks.PlaybookRun? run,
         CancellationToken cancellationToken)
@@ -304,6 +466,20 @@ public sealed class HitIngestionService(
                 cancellationToken);
         }
     }
+
+    private static bool IsInteractive(HitSourceKind kind, string method, string path) =>
+        kind == HitSourceKind.DecoyEndpoint &&
+        method.Equals("POST", StringComparison.OrdinalIgnoreCase) &&
+        path.Contains("login", StringComparison.OrdinalIgnoreCase);
+
+    private static string CaseKeyFor(
+        SourceAddress address,
+        SharedSourceAssessment sharing,
+        HitSourceKind kind,
+        string method,
+        string path,
+        string? userAgent) =>
+        SourceAttributionPolicy.Derive(address, sharing, userAgent, IsInteractive(kind, method, path)).CaseKey;
 
     private static string BuildDedupeKey(NormalizedHit hit, Guid tokenId)
     {

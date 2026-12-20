@@ -8,4 +8,5 @@ public sealed record CorrelationInput(
     IReadOnlyList<HitRecord> TokenHistory,
     DateTime? ArmedAt,
     Guid? OpenIncidentId,
-    bool SourceIsInternal);
+    bool SourceIsInternal,
+    SourceContext? Source = null);

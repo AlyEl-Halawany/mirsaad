@@ -74,7 +74,8 @@ public sealed class EfHitHistory(MirsaadDbContext db) : IHitHistory
                     t.SeverityIfTouched,
                     h.Classification,
                     h.Method,
-                    h.Path
+                    h.Path,
+                    h.UserAgent
                 })
             .ToListAsync(cancellationToken);
 
@@ -88,7 +89,8 @@ public sealed class EfHitHistory(MirsaadDbContext db) : IHitHistory
                 row.SeverityIfTouched,
                 row.Classification,
                 row.Method,
-                row.Path))
+                row.Path,
+                row.UserAgent))
             .ToList();
     }
 }

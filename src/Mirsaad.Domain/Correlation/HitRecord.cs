@@ -13,4 +13,5 @@ public sealed record HitRecord(
     IncidentSeverity TokenSeverity,
     HitClassification Classification,
     string Method,
-    string Path);
+    string Path,
+    string? UserAgent = null);

@@ -48,7 +48,22 @@ public static class CorrelationRuleCatalogue
             new OffHoursRule(),
             "per hit",
             "no change",
-            "The hit landed outside the Cairo working week. Weak on its own, useful next to another finding.")
+            "The hit landed outside the Cairo working week. Weak on its own, useful next to another finding."),
+        new(
+            new DeliberateSpikeRule(),
+            "per hit",
+            "raises to Critical",
+            "A single deliberate hit whose confidence and deliberation clear the bar set for its source. The threshold moves with reputation, so a clean source needs one clear hit and a noisy one needs a hit unlike its own history."),
+        new(
+            new SharedSourceAttributionRule(),
+            "per hit",
+            "no change",
+            "The source is a shared address, so the case is one bucket of it rather than one actor. Recorded so the severity is read with the right amount of belief."),
+        new(
+            new SourceFloodRule(),
+            "per window",
+            "raises to High past 20 suppressed",
+            "The source exceeded its hit budget for the window. The suppressed count is kept: a flood intended to bury one real use leaves a number behind.")
     ];
 
     public static IReadOnlyList<ICorrelationRule> Rules { get; } = All.Select(info => info.Rule).ToList();

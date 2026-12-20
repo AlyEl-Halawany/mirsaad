@@ -8,6 +8,7 @@ using Mirsaad.Domain.Evidence;
 using Mirsaad.Domain.Identity;
 using Mirsaad.Domain.Incidents;
 using Mirsaad.Domain.Playbooks;
+using Mirsaad.Domain.Sources;
 using Mirsaad.Domain.Tokens;
 
 namespace Mirsaad.Infrastructure.Data.Configurations;
@@ -254,5 +255,31 @@ public sealed class ReplayKeyConfiguration : IEntityTypeConfiguration<ReplayKey>
         builder.ToTable("replay_keys");
         builder.HasKey(r => r.Key);
         builder.Property(r => r.Key).HasMaxLength(200);
+    }
+}
+
+public sealed class SourceProfileConfiguration : IEntityTypeConfiguration<SourceProfile>
+{
+    public void Configure(EntityTypeBuilder<SourceProfile> builder)
+    {
+        builder.ToTable("source_profiles");
+        builder.HasKey(p => p.Id);
+        builder.Property(p => p.Address).HasMaxLength(64).IsRequired();
+        builder.Property(p => p.Prefix).HasMaxLength(64).IsRequired();
+        builder.Property(p => p.SharedReason).HasMaxLength(400);
+        builder.Property(p => p.Tokens)
+            .HasConversion(new JsonValueConverter<List<Guid>>(), new JsonValueComparer<List<Guid>>())
+            .HasColumnName("tokens");
+        builder.Property(p => p.Campaigns)
+            .HasConversion(new JsonValueConverter<List<Guid>>(), new JsonValueComparer<List<Guid>>())
+            .HasColumnName("campaigns");
+        builder.Property(p => p.Agents)
+            .HasConversion(new JsonValueConverter<List<string>>(), new JsonValueComparer<List<string>>())
+            .HasColumnName("agents");
+        builder.Property(p => p.InteractiveAgents)
+            .HasConversion(new JsonValueConverter<List<string>>(), new JsonValueComparer<List<string>>())
+            .HasColumnName("interactive_agents");
+        builder.HasIndex(p => p.Address).IsUnique();
+        builder.HasIndex(p => p.Prefix);
     }
 }

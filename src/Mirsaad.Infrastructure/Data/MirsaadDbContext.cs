@@ -7,6 +7,7 @@ using Mirsaad.Domain.Evidence;
 using Mirsaad.Domain.Identity;
 using Mirsaad.Domain.Incidents;
 using Mirsaad.Domain.Playbooks;
+using Mirsaad.Domain.Sources;
 using Mirsaad.Domain.Tokens;
 
 namespace Mirsaad.Infrastructure.Data;
@@ -44,6 +45,8 @@ public sealed class MirsaadDbContext(DbContextOptions<MirsaadDbContext> options)
     public DbSet<RotationTask> RotationTasks => Set<RotationTask>();
 
     public DbSet<ReplayKey> ReplayKeys => Set<ReplayKey>();
+
+    public DbSet<SourceProfile> SourceProfiles => Set<SourceProfile>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

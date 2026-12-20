@@ -26,11 +26,13 @@ public sealed class RepeatAccessRule : ICorrelationRule
         }
 
         var total = matches.Count + 1;
+        var suppressed = input.Source is { EscalationSuppressed: true };
         return new CorrelationFinding(
             Name,
-            $"{total} uses of this token from {input.Hit.SourceIp} within {Window.TotalMinutes:0} minutes",
-            0.2,
-            IncidentSeverity.High,
+            $"{total} uses of this token from {input.Hit.SourceIp} within {Window.TotalMinutes:0} minutes" +
+            (suppressed ? ", recorded without escalation because the source has exceeded its budget" : string.Empty),
+            suppressed ? 0.1 : 0.2,
+            suppressed ? null : IncidentSeverity.High,
             matches.MaxBy(h => h.OccurredAt)?.HitId);
     }
 }
@@ -59,11 +61,14 @@ public sealed class SameSourceAcrossTokensRule : ICorrelationRule
             return null;
         }
 
+        var shared = input.Source is { Shared: true };
         return new CorrelationFinding(
             Name,
-            $"the same source touched {others.Count + 1} distinct tokens in the last {Window.TotalHours:0} hours",
-            0.25,
-            IncidentSeverity.High,
+            shared
+                ? $"the same address reached {others.Count + 1} distinct tokens in the last {Window.TotalHours:0} hours, recorded without escalation because the address is shared and one actor cannot be assumed"
+                : $"the same source touched {others.Count + 1} distinct tokens in the last {Window.TotalHours:0} hours",
+            shared ? 0.1 : 0.25,
+            shared ? null : IncidentSeverity.High,
             others[0].HitId);
     }
 }
@@ -93,6 +98,14 @@ public sealed class CrossCampaignRule : ICorrelationRule
             return null;
         }
 
+        if (input.Source is { Shared: true })
+        {
+            return new CorrelationFinding(
+                Name,
+                $"tokens from {campaigns} separate campaigns were reached through one shared address, which is expected of a carrier NAT or a build pool and is not evidence that the placement is compromised",
+                0.1);
+        }
+
         return new CorrelationFinding(
             Name,
             $"tokens from {campaigns} separate campaigns were reached from one source, so the placement is compromised, not the single credential",
@@ -116,11 +129,13 @@ public sealed class DeliberateUseRule : ICorrelationRule
             return null;
         }
 
+        var suppressed = input.Source is { EscalationSuppressed: true };
         return new CorrelationFinding(
             Name,
-            $"hit classified as {input.Hit.Classification.Label().ToLowerInvariant()}, which raises the incident above the token's planted severity",
+            $"hit classified as {input.Hit.Classification.Label().ToLowerInvariant()}, which raises the incident above the token's planted severity" +
+            (suppressed ? ", recorded without escalation because the source has exceeded its budget" : string.Empty),
             0.15,
-            input.Hit.TokenSeverity.Escalate());
+            suppressed ? null : input.Hit.TokenSeverity.Escalate());
     }
 }
 
@@ -184,13 +199,19 @@ public sealed class OffHoursRule : ICorrelationRule
 
     public string Name => "off-hours";
 
+    /// <summary>Shared with the deliberation score so the two cannot disagree about what off-hours means.</summary>
+    public static bool IsOffHours(DateTime at)
+    {
+        var local = TimeZoneInfo.ConvertTime(Common.Utc.Normalise(at), Cairo);
+        var workingDay = local.DayOfWeek is not (DayOfWeek.Friday or DayOfWeek.Saturday);
+        var workingHour = local.Hour is >= 9 and < 17;
+        return !(workingDay && workingHour);
+    }
+
     public CorrelationFinding? Evaluate(CorrelationInput input)
     {
         var local = TimeZoneInfo.ConvertTime(Common.Utc.Normalise(input.Hit.OccurredAt), Cairo);
-        var workingDay = local.DayOfWeek is not (DayOfWeek.Friday or DayOfWeek.Saturday);
-        var workingHour = local.Hour is >= 9 and < 17;
-
-        if (workingDay && workingHour)
+        if (!IsOffHours(input.Hit.OccurredAt))
         {
             return null;
         }
