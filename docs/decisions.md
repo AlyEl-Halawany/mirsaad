@@ -59,3 +59,33 @@ Short records of the choices that shaped Mirsaad, with the alternative that was 
 **Decision.** The only live channel is the case and signal stream: a hit that lands anywhere in the estate appears on an open console without a refresh, and a case that changes state pushes the new state. No chat, no presence, no typing indicators.
 
 **Why.** A responder watching a case during an active intrusion should not be polling. That is the one place where a push carries real work, so that is the one place it exists.
+
+## 008 — Score the source before believing the hit
+
+**Context.** Decision 002 puts the classification ahead of the correlation, which fixes the case where a scanner's verdict is read as intent. It does not fix the case where the scanner's *volume* is read as intent, and the classifier's own volume bonus made that worse: nine requests in fifteen minutes raised confidence whether they came from a person retrying a form or from `masscan` walking a bucket listing.
+
+**Decision.** Every hit first updates a decaying profile of its source address, and the profile decides how much the classifier's confidence is worth. Three automated verdicts and no interactive use caps confidence at 0.45 and suppresses escalation from volume. One interactive submission lifts the cap, permanently, because the address that sweeps and then fills in a login form is the case the platform exists for.
+
+**Why.** Reputation is the only signal that separates "this address does this all day" from "this address just did something once", and it is cheap: one row per address, two accumulators, a half-life. It also gives the case board a memory, so an analyst does not have to hold the source's history in their head to read the severity correctly.
+
+**Cost.** A new table, a write on the ingestion path, and a tuning problem: the half-life and the 0.45 ceiling are judgement calls, not derived values. Both are constants in `SourceReputation` with a test on each boundary.
+
+## 009 — A case key instead of an address
+
+**Context.** Decision 003 makes the unit of work a source, which is right until the source is a carrier NAT with thousands of subscribers behind it. Then one address produces one unmanageable case, `cross-campaign` fires on every pair of unrelated subscribers, and the queue teaches responders to ignore Critical.
+
+**Decision.** Keep the rule, change the key. The address is scored for whether it stands for one actor — carrier-grade NAT, a gateway reached by two interactive user agents, a proxy pool, a CI runner — and when it does not, the case key carries the best available discriminator. Source-level rules record instead of escalating on a shared address.
+
+**Why.** A case that cannot be worked is worse than no case: it consumes the attention a real one needs. The discriminator is coarse and forgeable, which is why it only ever splits cases apart and never merges them or raises severity on its own.
+
+**Cost.** Two subscribers with the same browser family behind one carrier address still land in one bucket, and the case file has to say so, which is what `shared-source-attribution` is for.
+
+## 010 — An ordered manifest with the case inside the signature
+
+**Context.** Decision 005 seals a case with a Merkle root over the evidence. The root alone answers "did anything change", which is not the question asked three months later. It also used sorted pair hashing, so two records swapping places produced the same root, and the signature covered the root only, so the case's severity, title and status sat outside it.
+
+**Decision.** Leaves bind the case, the position and the content. Pairs are ordered and domain-separated, so a leaf hash can never be a node hash. The seal row keeps the ordered leaf hashes and a position-free content hash of each record, and the signature covers the root together with a digest of the case metadata. Verification reports a verdict with the positions that changed.
+
+**Why.** "Something is wrong" cannot be taken to an incident review, a client or a regulator. "Record 3 was rewritten, records 0 and 1 were moved, the severity was lowered after closing" can. The content hashes are what make the diagnosis possible without weakening the guarantee: they are never used for integrity, only to say which of five failures occurred.
+
+**Cost.** A second table, a larger signature input, and a format break: bundles exported under the first format need the old verification path, which stays in `EvidenceManifest` and is still tested.
